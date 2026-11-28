@@ -186,6 +186,25 @@ def make_handler(inst: Instance):
                     return self._static(p[4:])
                 if p == "/api/state":
                     return _json(self, inst.state())
+                if p == "/api/stocks/overview":
+                    from engine.stocks import overview as stocks_overview
+                    force = str((q.get("force") or ["0"])[0]).lower() in ("1", "true", "yes")
+                    return _json(self, stocks_overview(inst.data_dir, force=force))
+                if p == "/api/stocks/chart":
+                    from engine.stocks import chart as stocks_chart
+                    period = str((q.get("period") or ["6m"])[0]).lower()
+                    force = str((q.get("force") or ["0"])[0]).lower() in ("1", "true", "yes")
+                    return _json(self, stocks_chart(inst.data_dir, period=period, force=force))
+                if p == "/api/stocks/insight":
+                    from engine.stocks import (overview as stocks_overview,
+                                               chart as stocks_chart,
+                                               insight as stocks_insight)
+                    force = str((q.get("force") or ["0"])[0]).lower() in ("1", "true", "yes")
+                    ov = stocks_overview(inst.data_dir)
+                    ch = stocks_chart(inst.data_dir, period="6m")
+                    news = (inst.pipeline.state() or {}).get("news", [])
+                    return _json(self, stocks_insight(inst.data_dir, ov, ch, news,
+                                                       ai=inst.pipeline.ai, force=force))
                 if p == "/api/gold_history":
                     from engine.goldhist import gold_history
                     return _json(self, gold_history((q.get("symbol") or ["domestic"])[0],

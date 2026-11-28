@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>日常小助手</title>
-<link rel="stylesheet" href="/ui/style.css">
+<link rel="stylesheet" href="/ui/style.css?v=20261128stocks6">
 </head>
 <body class="kind-desktop">
 <div class="app">
@@ -31,6 +31,7 @@
 
   <div class="layout">
     <aside class="sidebar" id="sidebar">
+      <button class="nav" data-page="stocks" onclick="go('stocks')"><span>◫</span>股市总览</button>
       <button class="nav on" data-page="overview" onclick="go('overview')"><span>▦</span>黄金总览</button>
       <button class="nav" data-page="insight" onclick="go('insight')"><span>◈</span>资讯与 AI 研判</button>
       <button class="nav" data-page="holding" onclick="go('holding')"><span>◉</span>持仓与交易</button>
@@ -46,6 +47,37 @@
     </aside>
 
     <main class="content">
+
+      <!-- 0 股市总览 -->
+      <section class="page" id="page-stocks">
+        <div class="phead"><div><h2>股市总览</h2><p id="stSub">全球主要指数 · 最近报价</p></div>
+          <div class="acts"><span class="tag line" id="stAsOf">—</span><button class="btn sm" onclick="refreshStocksAll()">刷新</button></div></div>
+        <div id="stTopCards" class="cards ov-cards"></div>
+        <div class="grid2">
+          <div class="card">
+            <div class="ch"><h3>全球指数走势</h3><div class="gtabs" id="stPeriods"></div></div>
+            <div id="stChartStats" class="gtstats"></div>
+            <div id="stChartLegend" class="st-legend"></div>
+            <div class="gtwrap"><div id="stChart" class="st-chart"></div><div id="stTip" class="gttip st-tip"></div></div>
+            <div id="stChartNote" class="gtnote">以区间首个交易日为 0% 归一化对比；鼠标悬停查看同一日期各指数涨跌。</div>
+          </div>
+          <div class="card">
+            <div class="ch"><h3>AI 研判</h3><span class="sub" id="stSigTime">—</span></div>
+            <div id="stSignal"><div class="empty">正在生成全球股市研判…</div></div>
+          </div>
+        </div>
+        <div class="card st-live">
+          <div class="ch"><h3>全球指数实时行情</h3><span class="sub" id="stLiveCount">—</span></div>
+          <div id="stSummary" class="st-strip"></div>
+          <div id="stGroups"></div>
+        </div>
+        <div class="card st-news">
+          <div class="ch"><h3>最新要闻</h3><span class="sub" id="stNewsCount">—</span></div>
+          <div id="stNews"><div class="empty">暂无要闻</div></div>
+        </div>
+        <div class="disclaimer" id="stNote">行情来自公开行情接口，可能延迟，仅供信息参考，不构成投资建议；红涨绿跌，↑ / ↓ 同时标注方向。走势图为区间归一化比较，不代表未来收益。</div>
+      </section>
+
 
       <!-- 1 总览 -->
       <section class="page active" id="page-overview">
@@ -638,6 +670,6 @@
 </div></div>
 
 <script>window.__GD_TOKEN__ = "__GD_TOKEN__";</script>
-<script src="/ui/app.js"></script>
+<script src="/ui/app.js?v=20261128stocks6"></script>
 </body>
 </html>
