@@ -534,7 +534,10 @@
     if (MS_OPEN) closeMultiSitePanel();
     document.body.classList.toggle('is-cockpit', page === 'cockpit');
     var pages = document.querySelectorAll('.page');
-    for (var i = 0; i < pages.length; i++) pages[i].className = 'page' + (pages[i].id === 'page-' + page ? ' active' : '');
+    for (var i = 0; i < pages.length; i++) {
+      /* 只切换 active，保留各页自带的修饰类（如总览的 cockpit cp-v2 cp-v3），否则返回总览样式会丢 */
+      pages[i].className = pages[i].className.replace(/\s*\bactive\b/g, '') + (pages[i].id === 'page-' + page ? ' active' : '');
+    }
     var navs = document.querySelectorAll('.nav,.tab');
     for (var j = 0; j < navs.length; j++) {
       var c = navs[j].className.replace(/\s*on\b/g, '').trim();
