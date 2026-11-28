@@ -689,6 +689,18 @@ def _wv_action(action: str) -> dict:
         ctypes.windll.user32.SetForegroundWindow(hwnd)
         _wv_heal()
         return {"ok": True}
+    if action == "settings":
+        hwnd = _wv_hwnd()
+        if not hwnd:
+            return {"ok": False, "message": "窗口尚未创建"}
+        ctypes.windll.user32.ShowWindow(hwnd, 9)
+        ctypes.windll.user32.SetForegroundWindow(hwnd)
+        _wv_heal()
+        try:
+            _WV.evaluate_js("window.go && window.go('settings'); true")
+            return {"ok": True, "page": "settings"}
+        except Exception as e:
+            return {"ok": False, "message": "%s: %s" % (type(e).__name__, e)}
     if action == "minimize":
         _WV.minimize()
         return {"ok": True}
@@ -927,7 +939,8 @@ def install_tray(icon_path: str = "") -> bool:
         return False
     try:
         import tray
-        tray.install(focus_app_window, lambda: window_action("quit"), icon_path)
+        tray.install(focus_app_window, lambda: window_action("quit"),
+                     lambda: window_action("settings"), icon_path)
         return True
     except Exception:
         return False

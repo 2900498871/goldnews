@@ -43,9 +43,10 @@ class _WNDCLASS(ctypes.Structure):
 
 
 class Tray:
-    def __init__(self, on_show, on_exit, icon_path: str = "", tip: str = "日常小助手"):
+    def __init__(self, on_show, on_exit, on_settings=None, icon_path: str = "", tip: str = "日常小助手"):
         self.on_show = on_show
         self.on_exit = on_exit
+        self.on_settings = on_settings or on_show
         self.icon_path = icon_path
         self.tip = tip
         self.hwnd = None
@@ -130,14 +131,19 @@ class Tray:
             if lparam in (WM_LBUTTONDBLCLK, NIN_BALLOONUSERCLICK):
                 self._safe(self.on_show)
             elif lparam == WM_RBUTTONUP:
+                pt = wintypes.POINT()
+                u.GetCursorPos(ctypes.byref(pt))
                 menu = u.CreatePopupMenu()
-                u.AppendMenuW(menu, 0x0000, 1, "显示主窗口")
-                u.AppendMenuW(menu, 0x0000, 2, "退出程序")
+                u.AppendMenuW(menu, 0x0000, 1, "设置")
+                u.AppendMenuW(menu, 0x0000, 2, "退出")
                 u.SetForegroundWindow(hwnd)
-                cmd = u.TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, 0, 0, 0, hwnd, None)
+                cmd = u.TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | 0x0002,
+                                       pt.x, pt.y, 0, hwnd, None)
                 u.DestroyMenu(menu)
+                # 让菜单在点击别处时也能正常收起
+                u.PostMessageW(hwnd, 0, 0, 0)
                 if cmd == 1:
-                    self._safe(self.on_show)
+                    self._safe(self.on_settings)
                 elif cmd == 2:
                     self._safe(self.on_exit)
                     u.DestroyWindow(hwnd)
@@ -173,10 +179,10 @@ class Tray:
 _TRAY = None
 
 
-def install(on_show, on_exit, icon_path: str = "") -> Tray:
+def install(on_show, on_exit, on_settings=None, icon_path: str = "") -> Tray:
     global _TRAY
     if _TRAY is None:
-        _TRAY = Tray(on_show, on_exit, icon_path)
+        _TRAY = Tray(on_show, on_exit, on_settings, icon_path)
         _TRAY.start()
     return _TRAY
 
