@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>日常小助手</title>
-<link rel="stylesheet" href="/ui/style.css?v=20261128cockpit8">
+<link rel="stylesheet" href="/ui/style.css?v=20261128cockpit10">
 </head>
 <body class="kind-desktop">
 <div class="app">
@@ -49,14 +49,14 @@
     <main class="content">
 
       <!-- 总览：软件驾驶舱 -->
-      <section class="page active cockpit cp-v2" id="page-cockpit">
-        <div class="cp-masthead">
-          <div class="cp-mast-main">
-            <div class="cp-eyebrow">GOLD DESK · DAILY COCKPIT</div>
-            <div class="cp-headline"><h1>今日总览</h1><span class="cp-asof" id="cpAsOf">—</span></div>
-            <p class="cp-sub" id="cpSub">黄金、市场与日程，一屏看完</p>
+      <section class="page active cockpit cp-v2 cp-v3" id="page-cockpit">
+        <div class="cp-head">
+          <div class="cp-head-main">
+            <h1>总览</h1>
+            <p class="cp-sub" id="cpSub">软件驾驶舱 · 本端运行中</p>
           </div>
-          <div class="cp-mast-actions">
+          <div class="cp-head-actions">
+            <span class="cp-asof" id="cpAsOf">更新 —</span>
             <button class="cp-act" onclick="cpOpenDigest()"><span class="ic">▤</span>打开每日文档</button>
             <button class="cp-act pri" onclick="loadCockpit(true)"><span class="ic">↻</span>刷新全部</button>
           </div>
@@ -67,8 +67,12 @@
           <div class="cp-band cp-band-top">
             <section class="card cp-card cp-cal">
               <div class="ch cp-ch">
-                <div class="cp-chleft"><h3>日历</h3><span class="sub">日程与节点</span></div>
-                <div class="cp-calnav"><button class="arr" onclick="cpShiftMonth(-1)">‹</button><b id="cpCalTitle">—</b><button class="arr" onclick="cpShiftMonth(1)">›</button></div>
+                <div class="cp-chleft"><h3>日历</h3></div>
+              </div>
+              <div class="cp-calbar">
+                <button class="arr" onclick="cpShiftMonth(-1)">‹</button>
+                <b id="cpCalTitle">—</b>
+                <button class="arr" onclick="cpShiftMonth(1)">›</button>
                 <span class="tag blue" id="cpCalToday">今天</span>
               </div>
               <div id="cpCal"><div class="empty">正在生成日历…</div></div>
@@ -102,12 +106,12 @@
 
           <div class="cp-band cp-band-bot">
             <section class="card cp-card cp-docs">
-              <div class="ch"><div class="cp-chleft"><h3>今日四份文档</h3><span class="sub" id="cpDocsMeta">—</span></div><span class="cp-docmark">DAILY BRIEFS</span></div>
+              <div class="ch"><div class="cp-chleft"><h3>今日四份文档</h3></div><span class="cp-docmeta" id="cpDocsMeta">—</span></div>
               <div id="cpDocs"><div class="empty">正在读取今日文档…</div></div>
             </section>
 
             <section class="card cp-card cp-actions">
-              <div class="ch"><div class="cp-chleft"><h3>快捷动作</h3><span class="sub">只做低风险操作</span></div><span class="cp-dotmark">●</span></div>
+              <div class="ch"><div class="cp-chleft"><h3>快捷动作</h3></div><span class="sub">只做低风险操作</span></div>
               <div class="cp-actiongrid">
                 <button class="btn sm" onclick="quickFetch('refresh_prices')">刷新黄金</button>
                 <button class="btn sm" onclick="stockFetch('refresh')">刷新股市</button>
@@ -811,7 +815,7 @@
 </div></div>
 
 <script>window.__GD_TOKEN__ = "__GD_TOKEN__";</script>
-<script src="/ui/app.js?v=20261128cockpit3"></script>
+<script src="/ui/app.js?v=20261128cockpit4"></script>
 </body>
 </html>
 

@@ -805,7 +805,7 @@
       '<span class="tag ' + (busy ? 'blue' : 'line') + '">' + (busy ? '运行中' : '空闲') + '</span>';
     host.innerHTML = need.join('') + '<span class="right">' + right + '</span>';
     var as = $('cpAsOf'); if (as) as.textContent = '更新 ' + cpTime((S && (S.now || S.server_time)) || '');
-    var sub = $('cpSub'); if (sub) sub.textContent = '黄金、市场与日程 · ' + cpTodayStr() + ' ' + cpWeekday() + ' · 本端运行中';
+    var sub = $('cpSub'); if (sub) sub.textContent = '软件驾驶舱 · ' + cpTodayStr() + ' ' + cpWeekday() + ' · 本端运行中';
   }
 
   function cpRenderCal() {
