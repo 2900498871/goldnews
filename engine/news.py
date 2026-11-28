@@ -39,6 +39,72 @@ MACRO_CORE = ["fed", "fomc", "cpi", "inflation", "powell", "nonfarm", "payroll",
               "央行", "购金", "地缘", "关税", "避险", "制裁", "人民币", "汇率"]
 BLOCK = ["sponsored", "advertorial", "newsletter signup", "subscribe now", "广告", "推广"]
 
+# 股市资讯：只保留与主要股票市场、指数、风险偏好直接相关的稿件。
+# 宏观词单独命中不算，必须同时出现市场/股票语境，避免把纯黄金、纯债券稿混进来。
+STOCK_CORE = [
+    "stock", "stocks", "equity", "equities", "equity market", "stock market",
+    "wall street", "s&p", "s&p 500", "nasdaq", "dow", "dow jones", "hang seng",
+    "nikkei", "dax", "ftse", "cac 40", "a-share", "a shares", "market rally",
+    "market selloff", "bull market", "bear market", "ipo", "earnings season",
+    "股市", "股票", "股指", "大盘", "a股", "港股", "美股", "日经", "欧股", "欧洲股市",
+    "上证", "深证", "创业板", "沪深", "科创", "恒生", "恒指", "道指", "纳指", "标普500",
+    "华尔街", "纳斯达克", "东京股市", "富时", "dax", "cac",
+]
+STOCK_MACRO = ["fed", "fomc", "rate cut", "rate hike", "inflation", "treasury yield",
+               "非农", "美联储", "降息", "加息", "通胀", "美债收益率", "关税"]
+STOCK_GOLD_ONLY = ["gold price", "gold prices", "bullion", "xau", "黄金", "金价", "贵金属"]
+# 标题是债市/汇市稿时，除非同时出现明确的股指/股市主体，否则不算股市资讯
+STOCK_BOND_FX = ["债市", "国债", "债券", "汇市", "外汇", "收益率", "美债",
+                 "bond", "bonds", "treasury", "yield", "yields", "currency", "currencies", "forex", "fx"]
+STOCK_STRONG = ["美股", "a股", "港股", "日经", "欧股", "欧洲股市", "上证", "深证", "创业板", "沪深",
+                "科创", "恒生", "恒指", "道指", "纳指", "标普500", "华尔街", "纳斯达克",
+                "stock", "stocks", "equity", "equities", "s&p", "nasdaq", "dow", "hang seng",
+                "nikkei", "dax", "ftse", "cac 40", "a-share", "a shares"]
+
+
+def _stock_hits(text: str, title: str = "") -> bool:
+    low = text.lower()
+    if not (_hits_any(low, STOCK_CORE) or (
+            _hits_any(low, STOCK_MACRO) and _hits_any(low, ["market", "markets", "investor", "investors",
+                                                             "stock", "stocks", "equities", "股市", "股指", "大盘"]))):
+        return False
+    # 欧洲债市、纽约汇市、美国国债等稿件即使摘要提到股市，也不应进入股市资讯
+    if title and _hits_any(title.lower(), STOCK_BOND_FX) and not _hits_any(title.lower(), STOCK_STRONG):
+        return False
+    # 纯黄金稿（金价反弹、实物需求等）只讲黄金，不能因为摘要提了一句全球股市就混进股市资讯
+    if title and _hits_any(title.lower(), STOCK_GOLD_ONLY) and not _hits_any(title.lower(), STOCK_STRONG):
+        return False
+    return True
+
+
+def _stock_market(text: str) -> str:
+    low = text.lower()
+    for mid, kws in [
+        ("cn", ["a股", "a-share", "上证", "深证", "创业板", "沪深", "科创", "沪指", "深成指", "北向",
+                "chinese stocks", "china stocks", "中国股市"]),
+        ("hk", ["港股", "恒生", "恒指", "hang seng", "港交所"]),
+        ("us", ["美股", "道指", "纳指", "标普500", "标普 500", "华尔街", "纳斯达克", "纽交所", "wall street",
+                "s&p", "nasdaq", "dow jones", "nyse"]),
+        ("jp", ["日经", "日本股市", "东京股市", "nikkei"]),
+        ("eu", ["欧股", "欧洲股市", "欧洲", "欧元区", "德国dax", "英国富时", "法国cac", "dax", "ftse", "cac 40"]),
+    ]:
+        if _hits_any(low, kws):
+            return mid
+    return "global"
+
+
+def _stock_importance(title: str, summary: str, hours_old: float) -> int:
+    score = 4
+    low = (title + " " + summary).lower()
+    if _hits_any(low, ["上证", "深证", "创业板", "沪深", "恒生", "道指", "纳指", "标普500", "日经",
+                       "dax", "ftse", "cac", "s&p", "nasdaq", "dow"]):
+        score += 3
+    if _hits_any(low, STOCK_MACRO):
+        score += 2
+    if hours_old <= 6:
+        score += 1
+    return min(10, score)
+
 
 def _hit(text: str, kw: str) -> bool:
     """中文用子串；英文用词边界，防止短词误命中。"""
@@ -300,5 +366,87 @@ class NewsCollector:
             "news_available": bool(kept) and bool(ok_sources),
             "news": kept, "source_status": status,
             "note": "" if kept else "本次未获取到新闻（全部新闻源失败或时间窗内无相关稿件）",
+            "fetched_at": iso_bj(), "trigger_source": trigger,
+        }
+
+
+class StockNewsCollector:
+    """股市资讯采集：沿用同一批财经源，单独筛选、单独入库（stock_news_item）。
+
+    与黄金资讯完全隔离：不写 news_item，不覆盖「每日黄金」。筛选结果全部入库，
+    页面与邮件只取前 N 条；这里返回的 news 只用于当次展示与 AI 输入。
+    """
+
+    def __init__(self, cfg_store, db, logger):
+        self.cfg_store = cfg_store
+        self.db = db
+        self.log = logger
+
+    def collect(self, trigger: str = "scheduled", max_items: int = 8) -> dict:
+        cfg = self.cfg_store.get()
+        ncfg = cfg.get("news", {})
+        window = int(ncfg.get("window_hours", 24))
+        sources = [s for s in ncfg.get("sources", []) if s.get("enabled")]
+        all_items, status = [], {}
+        with ThreadPoolExecutor(max_workers=min(6, max(1, len(sources)))) as ex:
+            futs = [ex.submit(_fetch_source, s, window) for s in sources]
+            for f in as_completed(futs):
+                sid, items, st = f.result()
+                status[sid] = st if st != "ok" else "ok (%d 条)" % len(items)
+                all_items.extend(items)
+        cutoff = now_bj() - timedelta(hours=window)
+        kept, seen_urls, seen_titles = [], set(), []
+        for it in all_items:
+            text = (it["title"] + " " + it["summary"]).lower()
+            if any(b in text for b in BLOCK):
+                continue
+            if not _stock_hits(text, it["title"]):
+                continue
+            if _hits_any(text, STOCK_GOLD_ONLY) and not _hits_any(text, STOCK_CORE):
+                continue
+            local_s, bj_s = _parse_time(it.get("published_raw"))
+            it["published_at_local"], it["published_at_bj"] = local_s, bj_s
+            if window <= 48 and bj_s:
+                try:
+                    from datetime import datetime
+                    dt = datetime.strptime(bj_s, "%Y-%m-%d %H:%M").replace(tzinfo=now_bj().tzinfo)
+                    if dt < cutoff:
+                        continue
+                except ValueError:
+                    pass
+            hours_old = 24.0
+            if bj_s:
+                try:
+                    from datetime import datetime
+                    dt = datetime.strptime(bj_s, "%Y-%m-%d %H:%M").replace(tzinfo=now_bj().tzinfo)
+                    hours_old = max(0.0, (now_bj() - dt).total_seconds() / 3600)
+                except ValueError:
+                    pass
+            it["market"] = _stock_market(it["title"])
+            if it["market"] == "global":
+                it["market"] = _stock_market(text)
+            it["topic"] = it["market"]
+            it["importance"] = _stock_importance(it["title"], it["summary"], hours_old)
+            u = it.get("url") or ""
+            toks = _tokens(it["title"])
+            if (u and u in seen_urls) or any(_jaccard(toks, t) > 0.72 for t in seen_titles):
+                continue
+            if u:
+                seen_urls.add(u)
+            seen_titles.append(toks)
+            it["dedup_hash"] = short_hash(_canon_url(u) + "|" + it["title"].lower())
+            it["fetched_at"] = iso_bj()
+            kept.append(it)
+        kept.sort(key=lambda x: (x["importance"], x.get("published_at_bj", "")), reverse=True)
+        stored = 0
+        for it in kept:
+            if self.db.insert_stock_news(it):
+                stored += 1
+        ok_sources = [k for k, v in status.items() if v.startswith("ok")]
+        return {
+            "news_available": bool(kept) and bool(ok_sources),
+            "news": kept[:max(1, int(max_items))],
+            "total": len(kept), "stored": stored, "source_status": status,
+            "note": "" if kept else "本次未获取到股市资讯（全部新闻源失败或时间窗内无相关稿件）",
             "fetched_at": iso_bj(), "trigger_source": trigger,
         }

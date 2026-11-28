@@ -244,7 +244,105 @@ def mail_prefix(cfg: dict, default: str = "黄金积存金") -> str:
     return str(s.get("from_name") or "").strip() or default
 
 
-def render_flash(snapshot: dict, news: dict, ai_result: dict, prefix: str = "黄金积存金") -> dict:
+def _stocks_parts(stocks: dict | None) -> dict:
+    stocks = stocks or {}
+    ov = stocks.get("overview") or {}
+    ch = stocks.get("chart") or {}
+    ins = stocks.get("insight") or {}
+    news = stocks.get("news") or []
+    items = [i for g in (ov.get("groups") or []) for i in (g.get("items") or [])]
+    regions = []
+    by_group = {}
+    for s in ch.get("series") or []:
+        p = s.get("period_pct")
+        if p is None:
+            continue
+        by_group.setdefault(s.get("group_id") or "other", {
+            "id": s.get("group_id") or "other", "name": s.get("group") or "其他", "pcts": []})["pcts"].append(p)
+    import statistics
+    for g in by_group.values():
+        regions.append({"name": g["name"], "pct": round(statistics.median(g["pcts"]), 2)})
+    regions.sort(key=lambda x: x["pct"], reverse=True)
+    rm = ins.get("relative_market") or {}
+    lt = ins.get("long_term") or {}
+    av = ins.get("ai_view") or {}
+    return {"items": items, "regions": regions, "rm": rm, "lt": lt, "av": av,
+            "news": news[:5], "as_of": ov.get("as_of") or ov.get("fetched_at") or ""}
+
+
+def _stocks_html(stocks: dict | None) -> str:
+    p = _stocks_parts(stocks)
+    if not p["items"] and not p["news"]:
+        return ('<div style="margin-top:12px;padding:10px;background:#FFF8EA;border-radius:8px;'
+                'font-size:12px;color:#8A6100">本次未取得股市数据，暂不展示股市板块。</div>')
+    rows = []
+    for it in p["items"]:
+        pct = it.get("change_pct")
+        cls = "up" if (pct or 0) > 0 else ("down" if (pct or 0) < 0 else "")
+        sign = "↑" if (pct or 0) > 0 else ("↓" if (pct or 0) < 0 else "→")
+        rows.append('<tr><td style="padding:4px 6px;border-bottom:1px solid #EEF1F6">%s</td>'
+                    '<td style="padding:4px 6px;border-bottom:1px solid #EEF1F6;text-align:right">%s</td>'
+                    '<td style="padding:4px 6px;border-bottom:1px solid #EEF1F6;text-align:right;color:%s">%s %s</td></tr>'
+                    % (_e(it.get("name") or "—"),
+                       _e("%.2f" % it["price"] if isinstance(it.get("price"), (int, float)) else "—"),
+                       "#C0392B" if cls == "up" else ("#1E8449" if cls == "down" else "#5B6472"),
+                       sign, _e(("%+.2f%%" % pct) if pct is not None else "—")))
+    region_txt = "；".join("%s %+.2f%%" % (r["name"], r["pct"]) for r in p["regions"]) or "—"
+    prefer = "、".join(str(x.get("name") or "") for x in (p["rm"].get("preferred_markets") or [])
+                      if isinstance(x, dict)) or "—"
+    ai_txt = p["lt"].get("summary") or ""
+    short = (p["av"].get("short") or {}).get("text") or ""
+    mid = (p["av"].get("mid") or {}).get("text") or ""
+    news_html = "".join("<li>%s（%s）</li>" % (_e(n.get("title")), _e(n.get("source") or ""))
+                        for n in p["news"]) or "<li>本次无股市资讯</li>"
+    return (
+        '<h3 style="font-size:14px;margin:20px 0 6px">股市快照（14 个主要指数）</h3>'
+        '<div style="font-size:11px;color:#8490A3;margin-bottom:6px">来源：东方财富 ｜ 快照 %s ｜ 红涨绿跌，↑/↓ 与正负号同时标注</div>'
+        '<table style="width:100%%;border-collapse:collapse;font-size:12px">%s</table>'
+        '<div style="margin-top:8px;font-size:12px"><b>区域强弱（近 6 个月中位数）：</b>%s</div>'
+        '<div style="margin-top:4px;font-size:12px"><b>相对占优市场：</b>%s（%s）</div>'
+        '<div style="margin-top:2px;font-size:11.5px;color:#5B6472">%s</div>'
+        '<div style="margin-top:8px;font-size:12px"><b>AI 摘要：</b>%s</div>'
+        '%s%s'
+        '<h3 style="font-size:14px;margin:16px 0 4px">股市资讯</h3>'
+        '<ul style="font-size:12px;padding-left:18px;margin:4px 0">%s</ul>'
+        '<div style="margin-top:6px;font-size:11px;color:#8490A3">仅陈述市场事实，不构成投资建议；不给个股、ETF、点位、仓位或买卖时点。</div>'
+    ) % (_e(p["as_of"] or "—"), "".join(rows), _e(region_txt), _e(prefer),
+         _e(p["rm"].get("relative_view") or "中性"), _e(p["rm"].get("basis") or ""),
+         _e(ai_txt or "本次未生成 AI 摘要"),
+         ('<div style="margin-top:4px;font-size:12px"><b>短期：</b>%s</div>' % _e(short)) if short else "",
+         ('<div style="margin-top:2px;font-size:12px"><b>中长期：</b>%s</div>' % _e(mid)) if mid else "",
+         news_html)
+
+
+def _stocks_text(stocks: dict | None) -> list[str]:
+    p = _stocks_parts(stocks)
+    if not p["items"] and not p["news"]:
+        return ["本次未取得股市数据，暂不展示股市板块。"]
+    lines = []
+    for it in p["items"]:
+        pct = it.get("change_pct")
+        lines.append("- %s：%s（%s%+.2f%%）" % (
+            it.get("name") or "—",
+            ("%.2f" % it["price"]) if isinstance(it.get("price"), (int, float)) else "—",
+            "↑" if (pct or 0) > 0 else ("↓" if (pct or 0) < 0 else "→"), pct or 0))
+    lines.append("区域强弱（近 6 个月中位数）：" + ("；".join(
+        "%s %+.2f%%" % (r["name"], r["pct"]) for r in p["regions"]) or "—"))
+    prefer = "、".join(str(x.get("name") or "") for x in (p["rm"].get("preferred_markets") or [])
+                      if isinstance(x, dict)) or "—"
+    lines.append("相对占优市场：%s（%s）" % (prefer, p["rm"].get("relative_view") or "中性"))
+    if p["rm"].get("basis"):
+        lines.append("判断依据：" + p["rm"]["basis"])
+    if p["lt"].get("summary"):
+        lines.append("AI 摘要：" + p["lt"]["summary"])
+    for n in p["news"]:
+        lines.append("· " + str(n.get("title") or "") + "（%s）" % (n.get("source") or ""))
+    lines.append("仅陈述市场事实，不构成投资建议；不给个股、ETF、点位、仓位或买卖时点。")
+    return lines
+
+
+def render_flash(snapshot: dict, news: dict, ai_result: dict, prefix: str = "黄金积存金",
+                 stocks: dict | None = None) -> dict:
     subject = "【%s】快报 · %s" % (prefix, bj_str(now_bj(), "%Y-%m-%d %H:%M"))
     sig = (ai_result or {}).get("signal") or {}
     q = _quality_text(snapshot, news, ai_result)
@@ -255,6 +353,7 @@ def render_flash(snapshot: dict, news: dict, ai_result: dict, prefix: str = "黄
         ('<div style="font-size:11px;color:#8490A3;margin-bottom:6px">模型 %s ｜ Prompt %s ｜ 信号可追溯至输入价格与新闻；不构成投资建议</div>'
          % (_e(sig.get("model") or "—"), _e(sig.get("prompt_version") or "—"))) +
         _html_signal(sig) + _quality_html(q) +
+        _stocks_html(stocks) +
         ('<div style="margin-top:10px;font-size:12px;color:#5B6472"><b>数据缺口：</b>%s</div>'
          % _e("；".join(sig.get("data_gaps", [])) or "无")))
     text = "\n".join([
@@ -262,6 +361,7 @@ def render_flash(snapshot: dict, news: dict, ai_result: dict, prefix: str = "黄
         "", "[价格卡片]", _text_price_block(snapshot),
         "", "[要闻]", _text_news(news),
         "", "[AI 研判]", _text_signal(sig),
+        "", "[股市板块]", "\n".join(_stocks_text(stocks)),
         "", "[数据质量提示]", ("\n".join("· " + x for x in q) if q else "无"),
         "", "[数据缺口]", "；".join(sig.get("data_gaps", [])) or "无",
         "", DISCLAIMER,
@@ -380,7 +480,7 @@ def render_history(rng: dict, collection: dict, result: dict, analysis: dict | N
 
 
 def render_daily(snapshot: dict, news: dict, ai_result: dict, signal_review: str = "",
-                 prefix: str = "黄金积存金") -> dict:
+                 prefix: str = "黄金积存金", stocks: dict | None = None) -> dict:
     subject = "【%s】每日总结 · %s" % (prefix, bj_str(now_bj(), "%Y-%m-%d"))
     sig = (ai_result or {}).get("signal") or {}
     q = _quality_text(snapshot, news, ai_result)
@@ -418,6 +518,7 @@ def render_daily(snapshot: dict, news: dict, ai_result: dict, signal_review: str
         '<div style="font-size:13px;color:#B45309"><b>反向情形：</b>%s</div>'
         '<div style="font-size:13px;color:#5B6472;margin-top:4px">条件化情景：若上述观察条件发生变化，需重新评估驱动因子；'
         '本总结不提供买卖点位、仓位比例或收益承诺。</div>' % _e(sig.get("counter_case", "数据不足，无法给出反向情形")) +
+        _stocks_html(stocks) +
         _quality_html(q))
     text = "\n".join([
         subject, "（准实时 2–5 分钟级 · 北京时间 %s）" % bj_str(now_bj()), "",
@@ -429,6 +530,7 @@ def render_daily(snapshot: dict, news: dict, ai_result: dict, signal_review: str
         "6. 信号回看", signal_review or "暂无可回看的历史信号", "（仅作校准，不包装成胜率）", "",
         "7. 风险与配置框架", "反向情形：" + str(sig.get("counter_case", "数据不足")),
         "条件化情景，不提供买卖点位、仓位比例或收益承诺。", "",
+        "8. 股市板块", "\n".join(_stocks_text(stocks)), "",
         "[数据质量提示]", ("\n".join("· " + x for x in q) if q else "无"), "", DISCLAIMER,
     ])
     return {"subject": subject, "html": _wrap(subject, body), "text_body": text,

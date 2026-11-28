@@ -15,6 +15,7 @@ class Mailer:
         self.cfg_store = cfg_store
         self.db = db
         self.log = logger
+        self.sync = None
 
     def _settings(self, override: dict | None = None):
         cfg = self.cfg_store.get()
@@ -87,7 +88,10 @@ class Mailer:
                 '<p style="color:#5B6472;font-size:12px">发送端：%s 独立实例 %s ｜ 北京时间 %s</p>'
                 '<p style="font-size:11px;color:#5B6472">%s</p></div>') % (
                    self.cfg_store.get().get("app_kind"), self.cfg_store.instance_id, iso_bj(), DISCLAIMER)
-        return self._deliver(subject, text, html, s, report_id=None, kind="test")
+        meta = {"report_type": "test", "report_date": bj_str(now_bj(), "%Y-%m-%d"),
+                "subject": subject}
+        return self._deliver(subject, text, html, s, report_id=None, kind="test",
+                             report_meta=meta)
 
     def send_report(self, report: dict) -> dict:
         s = self._settings()
@@ -96,16 +100,69 @@ class Mailer:
         if self.db.mails_today() >= int(s.get("max_mails_per_day", 12)):
             return {"ok": False, "skipped": True, "message": "已达本端单日邮件上限"}
         return self._deliver(report["subject"], report["text_body"], report["html"], s,
-                             report_id=report.get("id"), kind="report")
+                             report_id=report.get("id"), kind="report", report_meta=report)
+
+    def send_proxy(self, key: str, mail: dict) -> dict:
+        """主设备代发：局域网内其它实例把同一封邮件转到这里，只由本机 SMTP 发出。"""
+        s = self._settings()
+        if not s.get("enabled"):
+            return {"ok": False, "skipped": True, "message": "主设备邮件通道未启用"}
+        if self.db.mails_today() >= int(s.get("max_mails_per_day", 12)):
+            return {"ok": False, "skipped": True, "message": "主设备已达单日邮件上限"}
+        meta = {"report_type": mail.get("report_type") or "report",
+                "report_date": mail.get("period_key") or "",
+                "subject": mail.get("subject") or ""}
+        r = self._deliver(mail.get("subject") or "", mail.get("text") or "",
+                          mail.get("html") or "", s, report_id=mail.get("report_id"),
+                          kind=mail.get("kind") or "report", report_meta=meta,
+                          proxy=True, proxy_key=key)
+        if r.get("ok") and not r.get("skipped"):
+            r["owner_peer"] = self.cfg_store.instance_id
+        return r
 
     def _deliver(self, subject: str, text_body: str, html_body: str, s: dict,
-                 report_id: int | None, kind: str) -> dict:
+                 report_id: int | None, kind: str, report_meta: dict | None = None,
+                 proxy: bool = False, proxy_key: str = "") -> dict:
         cred = s.get("_credential", "")
         try:
             msg, recipients = self._message(subject, text_body, html_body, s)
         except Exception as e:
             return {"ok": False, "message": redact(str(e), [cred])}
         mid = msg["Message-ID"]
+        key = proxy_key
+        if self.sync and not proxy:
+            key = self.sync.mail_key(subject, report_meta, kind)
+            gate = self.sync.mail_gate(key, subject, report_meta)
+            if gate.get("action") == "skip":
+                return {"ok": True, "skipped": True, "message_id": gate.get("message_id") or "",
+                        "message": gate.get("message") or "同一封邮件已由其他设备发送"}
+            if gate.get("action") == "proxy":
+                fwd = self.sync.forward_mail(gate["leader"], key, {
+                    "subject": subject, "text": text_body, "html": html_body,
+                    "kind": kind, "report_type": (report_meta or {}).get("report_type") or kind,
+                    "period_key": (report_meta or {}).get("report_date") or "",
+                    "report_id": report_id,
+                })
+                if fwd.get("ok"):
+                    if not fwd.get("skipped"):
+                        self.db.insert_delivery({
+                            "message_id": fwd.get("message_id") or mid, "report_id": report_id,
+                            "channel": "mail", "recipient": ",".join(recipients), "status": "ok",
+                            "attempt_count": int(fwd.get("attempt") or 1), "error": "",
+                            "sent_at": iso_bj()})
+                        self.sync.record_received(key, subject, report_meta,
+                                                  fwd.get("message_id") or mid,
+                                                  fwd.get("owner_peer") or "主设备")
+                    return fwd
+                # 转发失败时先等一轮广播，避免主设备其实已发出、本机又补发一封
+                time.sleep(1.0)
+                rec = self.sync.ledger_get(key)
+                if rec and rec.get("status") == "sent":
+                    return {"ok": True, "skipped": True, "message_id": rec.get("message_id") or "",
+                            "message": "主设备已发送，本机跳过"}
+                self.db.event("warning", "转发主设备发信失败，回退本机发送：%s" %
+                              (fwd.get("message") or "")[:160])
+                self.log.warning("sync proxy failed, fallback local | %s", fwd.get("message"))
         attempts = int(s.get("retry_times") or 3)
         last = ""
         for i in range(max(1, attempts)):
@@ -118,6 +175,8 @@ class Mailer:
                                          "attempt_count": i + 1, "error": "", "sent_at": iso_bj()})
                 self.db.event("info", "%s 邮件投递成功 %s" % (kind, subject[:60]))
                 self.log.info("mail sent | %s | attempt=%d", subject[:60], i + 1)
+                if self.sync and key:
+                    self.sync.record_sent(key, subject, report_meta, mid)
                 return {"ok": True, "message_id": mid, "attempt": i + 1,
                         "message": "投递成功（含 HTML + 纯文本双版本）"}
             except Exception as e:

@@ -102,12 +102,12 @@ def _decrypt_json(blob: bytes, password: str) -> dict:
         raise ValueError("密码错误或备份已损坏")
 
 
-FOLDERS = {"news": "每日新闻", "brief": "每日资讯", "mil": "每日军事新闻"}
+FOLDERS = {"news": "每日新闻", "brief": "每日黄金", "stock": "每日股市", "mil": "每日军事新闻"}
 
 
 def export_daily_range(inst, kind: str = "news", start: str = "", end: str = "") -> dict:
-    """按日期区间打包日报与正文；kind=all 时三个板块一起打。"""
-    types = ["news", "brief", "mil"] if kind == "all" else [kind if kind in FOLDERS else "news"]
+    """按日期区间打包日报与正文；kind=all 时四个板块一起打。"""
+    types = ["news", "brief", "stock", "mil"] if kind == "all" else [kind if kind in FOLDERS else "news"]
     start = start or (now_bj().strftime("%Y-%m") + "-01")
     end = end or now_bj().strftime("%Y-%m-%d")
     root = inst.daily.doc_root()
@@ -272,11 +272,17 @@ def _prune_backups(inst):
         pass
 
 
-def backup_zip(inst, include_secrets: bool = False, password: str = "") -> dict:
-    """打包 config、数据库（热备份）与全部每日文档；可选密码加密密钥。"""
+def backup_zip(inst, include_secrets: bool = False, password: str = "",
+               include_config: bool = True, to_dir: str = "") -> dict:
+    """打包 config、数据库（热备份）与全部每日文档；可选密码加密密钥。
+
+    include_config=False 时不带 config.json，供局域网同步导出使用；
+    to_dir 指定输出目录，不参与本机“最近备份”轮转。
+    """
     if include_secrets and len(password or "") < 6:
         return {"ok": False, "message": "包含密钥的备份必须设置至少 6 位密码"}
-    out = _unique(os.path.join(_exports_dir(inst), "日常小助手-备份-%s.zip" % _stamp()))
+    out = _unique(os.path.join(to_dir or _exports_dir(inst),
+                               "日常小助手-备份-%s.zip" % _stamp()))
     tmpdir = tempfile.mkdtemp(prefix="golddesk-db-")
     tmpdb = os.path.join(tmpdir, "golddesk.db")
     try:
@@ -288,11 +294,13 @@ def backup_zip(inst, include_secrets: bool = False, password: str = "") -> dict:
         src.close(); dst.close()
         doc_root = inst.daily.doc_root()
         files = []
+        os.makedirs(os.path.dirname(out), exist_ok=True)
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-            for name in ("config.json", "config.backup.json"):
-                p = os.path.join(inst.data_dir, name)
-                if os.path.isfile(p):
-                    z.write(p, name)
+            if include_config:
+                for name in ("config.json", "config.backup.json"):
+                    p = os.path.join(inst.data_dir, name)
+                    if os.path.isfile(p):
+                        z.write(p, name)
             z.write(tmpdb, "golddesk.db")
             if os.path.isdir(doc_root):
                 skip = {"browser-profile", "exports", "logs", "cache", "probe", "webview2"}
@@ -318,7 +326,8 @@ def backup_zip(inst, include_secrets: bool = False, password: str = "") -> dict:
                 "documents": len(files), "doc_root": os.path.basename(doc_root.rstrip(os.sep)),
             }
             z.writestr("backup_manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
-        _prune_backups(inst)
+        if not to_dir:
+            _prune_backups(inst)
         return {"ok": True, "path": out, "size": os.path.getsize(out),
                 "include_secrets": bool(include_secrets),
                 "message": "备份完成（含加密密钥）" if include_secrets else "备份完成（不含密钥）"}

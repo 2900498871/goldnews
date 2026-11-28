@@ -154,8 +154,10 @@ def _build_default_config() -> dict:
                       hot_enabled=True, hot_max_items=10,
                       hot_sources={"weibo": True, "baidu": True, "douyin": True,
                                    "bilibili": True, "zhihu": True}),
-        # 每日资讯：本端已采集的财经要闻 → 每日文档 → 周期汇总邮件
+        # 每日资讯（已更名每日黄金）：本端已采集的财经要闻 → 每日文档 → 周期汇总邮件
         "brief": dict(_digest_defaults("21:10"), max_items=40),
+        # 每日股市：股市资讯（独立采集、独立入库）→ 每日文档 → 周期汇总邮件
+        "stock": dict(_digest_defaults("21:20"), max_items=40),
         # 每日军事新闻：中国军网 / 人民网军事（国内）+ 央视国际军事（国际）→ 每日文档 → 周期汇总邮件
         "mil": dict(_digest_defaults("19:40"), max_items=60),
         # 每日综合：三个模块共用一套时间与汇总周期，到点依次生成三份文档，再合成一封邮件
@@ -163,9 +165,8 @@ def _build_default_config() -> dict:
         # 存储与清理：日志轮转固定 10MB×5；正文 HTML 与文章缓存按天数清理，Markdown 文档永久保留
         "storage": {"keep_body_days": 365, "keep_cache_days": 180,
                     "backup_keep": 10, "vacuum_min_mb": 50, "vacuum_days": 7},
-        # 到价 / 均线提醒：rules 为规则列表，冷却时间避免同一条反复发信
-        "alerts": {"enabled": True, "cooldown_hours": 12, "send_mail": True,
-                   "max_age_minutes": 15, "rules": []},
+        # 局域网多端：同一邮箱共用一套邮件账本，同封邮件只发一次；设备名默认取主机名
+        "sync": {"auto_sync": False, "mail_dedupe": True, "device_name": ""},
         # 首次配置向导是否已完成（完成后不再自动弹出）
         "setup": {"done": False},
     }
@@ -321,7 +322,7 @@ def _validate(cfg: dict):
             raise ConfigError("默认时间段预设不合法")
         if not isinstance(ha.get("sources", []), list):
             raise ConfigError("时段研判数据源配置必须是列表")
-    for name, key in (("每日新闻", "daily"), ("每日资讯", "brief"), ("每日军事新闻", "mil")):
+    for name, key in (("每日新闻", "daily"), ("每日黄金", "brief"), ("每日股市", "stock"), ("每日军事新闻", "mil")):
         sec = cfg.get(key) or {}
         _validate_digest_section(name, sec)
         for field, lo, hi in (("cctv_max_items", 1, 100), ("hot_max_items", 1, 50), ("max_items", 1, 200)):
@@ -344,25 +345,14 @@ def _validate(cfg: dict):
         v = st.get(key, st_defaults[key])
         if not isinstance(v, int) or not (lo <= v <= hi):
             raise ConfigError("存储清理参数 %s 必须为 %d–%d 的整数" % (key, lo, hi))
-    al = cfg.get("alerts") or {}
-    if not isinstance(al.get("rules", []), list):
-        raise ConfigError("到价提醒规则必须是列表")
-    ch = al.get("cooldown_hours", 12)
-    if not isinstance(ch, (int, float)) or ch < 0:
-        raise ConfigError("提醒冷却小时必须为非负数")
-    ma = al.get("max_age_minutes", 15)
-    if not isinstance(ma, int) or not (1 <= ma <= 1440):
-        raise ConfigError("提醒报价最大时效必须为 1–1440 分钟")
-    for i, r in enumerate(al.get("rules", []) or [], 1):
-        if not isinstance(r, dict):
-            raise ConfigError("第 %d 条提醒规则格式不正确" % i)
-        if r.get("type") not in ("price_above", "price_below", "pct_up", "pct_down",
-                                 "ma20_above", "ma20_below"):
-            raise ConfigError("第 %d 条提醒规则的类型不合法" % i)
-        try:
-            float(r.get("value"))
-        except (TypeError, ValueError):
-            raise ConfigError("第 %d 条提醒规则的数值必须为数字" % i)
+    sy = cfg.get("sync") or {}
+    if not isinstance(sy.get("auto_sync", False), bool):
+        raise ConfigError("局域网自动同步开关必须为布尔值")
+    if not isinstance(sy.get("mail_dedupe", True), bool):
+        raise ConfigError("邮件防重开关必须为布尔值")
+    nm = sy.get("device_name", "")
+    if nm and (not isinstance(nm, str) or len(nm.strip()) > 40 or any(c in nm for c in "<>\r\n")):
+        raise ConfigError("设备名必须为 40 字以内的单行文本")
 
 
 class ConfigStore:
@@ -403,7 +393,6 @@ class ConfigStore:
             "deepseek": {"reserved_calls_for_daily": 6, "reserved_tokens_for_daily": 30000},
             "storage": {"backup_keep": 10, "vacuum_min_mb": 50, "vacuum_days": 7},
             "daily_all": {"catchup_days": 2},
-            "alerts": {"max_age_minutes": 15},
         }
         for section, defaults in nested_defaults.items():
             sec = self.cfg.get(section)
@@ -426,7 +415,7 @@ class ConfigStore:
                 s["enabled"] = True
                 changed = True
         # 周期汇总：旧的单值 digest_period 迁移为多选列表 digest_periods（每日新闻 / 每日资讯 / 每日军事新闻）
-        for key in ("daily", "brief", "mil"):
+        for key in ("daily", "brief", "stock", "mil"):
             sec = self.cfg.get(key)
             if isinstance(sec, dict) and "digest_periods" not in sec:
                 sec["digest_periods"] = digest_periods(sec)
@@ -477,7 +466,7 @@ class ConfigStore:
         # 避免旧配置继续一天发三封（合并邮件由 daily_all 统一控制）。
         if not had_all:
             daily = self.cfg.get("daily") or {}
-            olds = [self.cfg.get(k) or {} for k in ("daily", "brief", "mil")]
+            olds = [self.cfg.get(k) or {} for k in ("daily", "brief", "stock", "mil")]
             all_sec = self.cfg.get("daily_all") or {}
             all_sec["time"] = daily.get("time") or all_sec.get("time") or "20:30"
             all_sec["ai_enabled"] = daily.get("ai_enabled", True)
@@ -496,7 +485,7 @@ class ConfigStore:
             all_sec["digest_time"] = daily.get("digest_time") or "21:30"
             all_sec["digest_send_mail"] = any(bool(s.get("digest_send_mail")) for s in olds)
             self.cfg["daily_all"] = all_sec
-            for k in ("daily", "brief", "mil"):
+            for k in ("daily", "brief", "stock", "mil"):
                 sec = self.cfg.get(k)
                 if isinstance(sec, dict):
                     sec["send_mail"] = False

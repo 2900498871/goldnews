@@ -492,3 +492,282 @@ td.src{font-size:10.5px;color:var(--ink3);line-height:1.6}
 .msfoot .btn{flex:none}
 @media (max-width:1200px){.msgrid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:880px){.msgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* ================= 总览 · 晨报式驾驶舱（v6 重设计） ================= */
+.cockpit{max-width:none;margin:0 auto}
+.cp-v2{
+  --cp-paper:#F6F8FB;--cp-card:#FFFFFF;--cp-ink:#202A3A;--cp-muted:#6E7787;
+  --cp-line:#E2E8F1;--cp-line2:#EEF2F8;--cp-gold:#B3862C;--cp-gold-soft:#F6EACA;
+  --cp-blue:#2F5FD0;--cp-blue2:#2563EB;--cp-deep:#1E3A5F;--cp-red:#C2413B;--cp-green:#2E8B6E;
+}
+body.is-cockpit .content{
+  max-width:none;
+  background:
+    radial-gradient(680px 380px at 0% 100%,rgba(47,95,208,.045),transparent 62%),
+    linear-gradient(180deg,#FBFCFE 0%,#F2F5FA 100%);
+}
+.cp-masthead{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;padding:2px 2px 12px}
+.cp-eyebrow{font-size:9.5px;font-weight:800;letter-spacing:.18em;color:#7B879B;margin-bottom:5px}
+.cp-headline{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.cp-headline h1{font-size:29px;line-height:1.06;font-weight:800;letter-spacing:-.045em;color:var(--cp-ink)}
+.cp-asof{font-family:"Bahnschrift","Segoe UI",sans-serif;font-size:10px;color:#7A8496;letter-spacing:.03em;border-bottom:1px solid #CBD5E4;padding-bottom:2px}
+.cp-sub{font-size:11px;color:#6E7787;margin-top:5px}
+.cp-mast-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.cp-act{border:1px solid #D7DFEA;background:#FFFFFF;color:#263247;border-radius:9px;padding:8px 14px;font-size:11.5px;font-weight:600;display:inline-flex;align-items:center;gap:7px;white-space:nowrap;box-shadow:0 1px 2px rgba(30,45,70,.04)}
+.cp-act .ic{font-size:13px;color:#5E718D}
+.cp-act:hover{border-color:#B9C8DE;background:#FAFBFE}
+.cp-act.pri{background:var(--cp-blue2);border-color:var(--cp-blue2);color:#FFFFFF;box-shadow:0 6px 16px -10px rgba(37,99,235,.65)}
+.cp-act.pri .ic{color:#DCE8FF}
+.cp-act.pri:hover{background:#1D4ED8;border-color:#1D4ED8;color:#FFFFFF}
+
+.cp-ticker{display:flex;align-items:center;gap:18px;min-height:36px;padding:7px 12px;margin:0 0 10px;background:rgba(255,255,255,.8);border:1px solid #E3E9F3;border-radius:9px;box-shadow:0 2px 8px rgba(30,45,70,.04);font-size:10.5px;color:#697386;flex-wrap:wrap}
+.cp-ticker>span{display:inline-flex;align-items:center;gap:5px;letter-spacing:.02em}
+.cp-ticker .dot{width:5px;height:5px;border-radius:50%;display:inline-block;margin-right:2px}
+.cp-ticker .dot.ok{background:var(--cp-green)}.cp-ticker .dot.warn{background:#C08A1E}
+.cp-ticker .right{margin-left:auto;display:flex;align-items:center;gap:10px;color:#7A8496}
+.cp-ticker .right b{color:#334155;font-weight:600;font-variant-numeric:tabular-nums}
+
+.cp-bento{flex:1;min-height:0;display:flex;flex-direction:column;gap:11px}
+.cp-band{display:grid;gap:11px;min-height:0}
+.cp-band>.cp-card{grid-area:auto}
+.cp-band-top{flex:1.38;grid-template-columns:1.4fr 1.1fr 1.1fr}
+.cp-band-mid{flex:1;grid-template-columns:1.85fr .95fr .95fr}
+.cp-band-bot{flex:.68;grid-template-columns:2.1fr 1fr}
+.cp-card{background:var(--cp-card);border:1px solid var(--cp-line);border-radius:14px;padding:16px 18px;min-width:0;overflow:hidden;position:relative;box-shadow:0 1px 2px rgba(30,45,70,.04),0 10px 28px -24px rgba(30,45,70,.25)}
+.cp-card .ch{align-items:flex-start;margin-bottom:10px;padding-bottom:9px;border-bottom:1px solid var(--cp-line2);flex-wrap:nowrap}
+.cp-chleft{display:flex;align-items:baseline;gap:8px;min-width:0;flex:1}
+.cp-card .ch h3{font-size:14px;font-weight:800;letter-spacing:.01em;color:var(--cp-ink);white-space:nowrap}
+.cp-card .ch h3::before{content:"";display:inline-block;width:3px;height:13px;background:var(--cp-blue);border-radius:2px;margin-right:7px;vertical-align:-1px}
+.cp-card .ch .sub{font-size:9.5px;color:#7A8496;letter-spacing:.02em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cp-live{font-family:"Bahnschrift","Segoe UI",sans-serif;font-size:9px;letter-spacing:.12em;color:#5373A8;display:inline-flex;align-items:center;gap:5px}
+.cp-live::before{content:"";width:5px;height:5px;border-radius:50%;background:#3B82F6;box-shadow:0 0 0 3px rgba(59,130,246,.12)}
+.cp-docmark{font-family:"Bahnschrift","Segoe UI",sans-serif;font-size:8.5px;letter-spacing:.16em;color:#8D99AA}
+.cp-dotmark{color:var(--cp-blue);font-size:10px}
+.cp-card .empty{color:#7A8496;font-size:11px;padding:18px 0;text-align:left}
+
+/* 黄金主卡：白卡 + 金色只作强调，与日历/股市同一主题 */
+.cp-gold-hero{grid-area:gold;background:#FFFFFF;border-color:var(--cp-line);color:var(--cp-ink);padding:16px 18px 14px;cursor:pointer}
+.cp-gold-hero::before{content:"";position:absolute;width:340px;height:340px;right:-180px;top:-220px;border-radius:50%;background:radial-gradient(circle,rgba(179,134,44,.08),rgba(179,134,44,0) 70%);pointer-events:none}
+.cp-gold-hero::after{content:"";position:absolute;left:20px;right:20px;top:0;height:2px;background:linear-gradient(90deg,#B3862C,rgba(179,134,44,0));pointer-events:none}
+.cp-gold-hero #cpGold{position:relative;z-index:1;height:100%;min-height:0;display:flex;flex-direction:column}
+.cp-gold .ghead{align-items:flex-start}
+.cp-gold .glabel{font-size:9.5px;font-weight:700;letter-spacing:.13em;color:#8B6B2A;text-transform:uppercase}
+.cp-gold .gprice{font-family:"Bahnschrift","Segoe UI",sans-serif;font-size:44px;line-height:1;font-weight:650;letter-spacing:-.025em;color:#1F2937;margin-top:7px}
+.cp-gold .gprice span{font-family:"Microsoft YaHei",sans-serif;font-size:10px;font-weight:400;color:#7B8598;margin-left:7px;letter-spacing:.02em}
+.cp-gold .gdelta{display:flex;align-items:center;gap:8px;font-size:12px;margin-top:5px;color:#5B6473}
+.cp-gold .gdelta b{font-family:"Bahnschrift","Segoe UI",sans-serif;font-weight:600}
+.cp-gold .gdelta .up{color:var(--cp-red)}.cp-gold .gdelta .down{color:var(--cp-green)}
+.cp-gold .gdelta .tag{background:#FFF9EC;border-color:#E9DCBE;color:#8B6B2A;font-size:8px;padding:1px 5px}
+.cp-gold .gmetrics{flex:none;display:grid;grid-template-columns:repeat(3,1fr);gap:0;margin-top:10px;background:#F7F9FD;border:1px solid #E5EAF4;border-radius:8px;overflow:hidden}
+.cp-gold .gm{background:transparent;border:0;border-right:1px solid #E5EAF4;border-radius:0;padding:6px 10px}
+.cp-gold .gm:last-child{border-right:0}
+.cp-gold .gm small{display:block;font-size:8.5px;color:#7B8598;line-height:1.4;letter-spacing:.08em}
+.cp-gold .gm b{font-family:"Bahnschrift","Segoe UI",sans-serif;font-size:14px;font-weight:600;color:#26313F;margin-top:1px}
+.cp-gold .gfoot{order:5;display:flex;justify-content:space-between;gap:10px;font-size:8.5px;color:#7B8598;margin-top:6px;letter-spacing:.02em}
+.cp-gold .gchart{order:4;flex:1;min-height:64px;margin-top:8px;border-radius:8px;background:#F7F9FD;border:1px solid #E5EAF4;overflow:hidden;display:flex;flex-direction:column}
+.cp-gold .gchart .lab{display:flex;justify-content:space-between;font-size:8.5px;color:#7B8598;padding:5px 9px 0;letter-spacing:.04em}
+.cp-gold .gchart .lab b{color:#986E1F;font-weight:600}
+.cp-gold .gchart svg{display:block;width:100%;flex:1;height:auto;min-height:50px}
+.cp-gold-hero .empty{color:#7A8496}
+
+/* 股市主卡：白卡，大号温度数字 */
+.cp-stock-hero{grid-area:stock;background:#FFFFFF;padding:20px 22px 16px;cursor:pointer}
+.cp-stock .ch{margin-bottom:6px;padding-bottom:9px}
+.cp-stock .ch .sub{font-size:9px}
+.cp-stock #cpStock{height:100%;min-height:0;display:flex;flex-direction:column;justify-content:space-between}
+.cp-stock .big{font-family:"Bahnschrift","Segoe UI",sans-serif;font-size:46px;line-height:.95;font-weight:650;letter-spacing:-.03em;margin-top:2px}
+.cp-stock .big span{font-family:"Microsoft YaHei",sans-serif;font-size:10px;color:#7B8598;font-weight:400;margin-left:8px;letter-spacing:.04em}
+.cp-stock .big.up{color:var(--cp-red)}.cp-stock .big.down{color:var(--cp-green)}.cp-stock .big.flat{color:#5B6473}
+.cp-stock .sub2{font-size:9.5px;color:#737F91;margin:4px 0 6px;letter-spacing:.01em}
+.cp-stock .regs{display:grid;grid-template-columns:repeat(5,1fr);gap:5px}
+.cp-stock .reg{background:#F7F9FD;border:1px solid #E5EAF4;border-radius:7px;padding:6px 6px 5px;text-align:left;min-width:0}
+.cp-stock .reg small{display:block;font-size:8px;color:#8490A3;white-space:nowrap;letter-spacing:.05em}
+.cp-stock .reg b{display:block;font-family:"Bahnschrift","Segoe UI",sans-serif;font-size:11px;margin-top:2px;font-weight:600}
+.cp-stock .note{flex:none;min-height:0;margin-top:10px;padding:8px 11px;background:#F7F9FD;border:0;border-left:2px solid #3B6FD8;border-radius:0 7px 7px 0;font-size:10.5px;color:#435268;display:flex;flex-direction:column}
+.cp-stock .note .t{display:flex;align-items:center;gap:6px;margin-bottom:3px;flex:none}
+.cp-stock .note .t b{color:#2F5FD0;font-size:10.5px}
+.cp-stock .note .tag{font-size:8px;padding:1px 5px}
+.cp-stock .note p{flex:none;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:10px}
+.cp-stock .basis{font-size:9px;color:#8490A3;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cp-stock .sft{display:flex;justify-content:space-between;gap:6px;font-size:9px;color:#8490A3;margin-top:6px;padding-top:6px;border-top:1px solid #E7EDF7;white-space:nowrap}
+.cp-stock .sft b{font-weight:600}
+
+/* 日历：主视觉，左月历右日程 */
+.cp-cal{grid-area:cal;display:grid;grid-template-rows:auto minmax(0,1fr);padding:16px 18px 14px}
+.cp-cal .ch{margin-bottom:8px;padding-bottom:8px}
+.cp-cal .cp-chleft .sub{display:none}
+.cp-cal .cp-calnav{display:flex;align-items:center;gap:5px;font-size:12px;color:#38445A;font-variant-numeric:tabular-nums;margin-left:auto}
+.cp-calnav .arr{width:24px;height:24px;padding:0;border:1px solid #DCE4F0;background:#FFFFFF;border-radius:50%;line-height:22px;color:#62708A}
+.cp-calnav .arr:hover{border-color:#AFC1DD;color:var(--cp-blue);background:#F7FAFF}
+.cp-cal .tag.blue{background:var(--cp-blue2);border-color:var(--cp-blue2);color:#FFFFFF;font-size:9.5px;padding:4px 10px;border-radius:999px;font-weight:600}
+#cpCal{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.6fr) minmax(190px,.85fr);grid-template-rows:auto minmax(0,1fr);column-gap:16px}
+.cp-cal .cp-week{grid-column:1;grid-row:1;display:grid;grid-template-columns:repeat(7,1fr);text-align:center;font-size:9px;color:#8B96A8;letter-spacing:.12em;margin:2px 0 4px}
+.cp-cal .cp-week span{padding:2px 0}
+.cp-cal .cp-days{grid-column:1;grid-row:2;display:grid;grid-template-columns:repeat(7,1fr);grid-auto-rows:minmax(20px,1fr);align-content:stretch;gap:3px}
+.cp-cal .cp-day{height:auto;min-height:20px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-family:"Bahnschrift","Segoe UI",sans-serif;font-size:12px;color:#4B566A;transition:background .15s,color .15s}
+.cp-cal .cp-day.muted{color:#C3CAD6}
+.cp-cal .cp-day.weekend{color:#929CAE}
+.cp-cal .cp-day.hot{color:#202A3A;font-weight:600}
+.cp-cal .cp-day.hot:hover{background:#F2F6FF}
+.cp-cal .cp-day.today{background:var(--cp-blue2);color:#FFFFFF;border-radius:50%;width:27px;height:27px;align-self:center;justify-self:center;box-shadow:0 6px 14px -7px rgba(37,99,235,.7)}
+.cp-cal .cp-day .cd{position:absolute;bottom:2px;left:50%;margin-left:-2px;width:4px;height:4px;border-radius:50%;background:#97A9C4}
+.cp-cal .cp-day.today .cd{background:#DCE8FF}
+.cp-cal .cp-agenda{grid-column:2;grid-row:1/3;margin:0;padding:14px 14px 10px;border:1px solid #E7EDF7;border-radius:10px;background:#F7F9FD;display:flex;flex-direction:column;justify-content:center;min-height:0}
+.cp-cal .cp-agenda .ah{display:block;margin-bottom:8px}
+.cp-cal .cp-agenda .ah b{display:block;font-size:16px;line-height:1.3;color:#263247;font-weight:800}
+.cp-cal .cp-agenda .ah span{display:block;font-size:9px;color:#7A8496;margin-top:3px}
+.cp-cal .cp-agenda .ag{display:flex;align-items:center;gap:7px;font-size:10.5px;color:#39465A;padding:8px 0;border-top:1px dashed #DFE6F1}
+.cp-cal .cp-agenda .ag i{width:5px;height:5px;border-radius:50%;background:var(--cp-blue2);flex:none}
+.cp-cal .cp-agenda .ag i.amber{background:#C08A1E}
+.cp-cal .cp-agenda .ag time{color:#6E7A90;font-family:"Bahnschrift","Segoe UI",sans-serif;font-size:10px;width:36px;flex:none;font-weight:600}
+.cp-cal .cp-agenda .emptyline{font-size:9.5px;color:#7A8496;padding:3px 0}
+
+/* 今日判断 */
+.cp-judge{grid-area:judge;display:flex;flex-direction:column}
+.cp-judge .ch{margin-bottom:10px}
+#cpJudge{flex:1;min-height:0;display:flex;flex-direction:column}
+.cp-judge .jwrap{flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.cp-judge .jbox{background:#F7F9FD;border:1px solid #E5EAF4;border-left:3px solid #3B6FD8;border-radius:9px;padding:11px 11px 9px;min-width:0;display:flex;flex-direction:column}
+.cp-judge .jh{display:flex;align-items:center;gap:6px;margin-bottom:2px;flex:none;padding-bottom:6px;border-bottom:1px solid #E6ECF5}
+.cp-judge .jh b{font-size:13px;font-weight:800;color:#263247}
+.cp-judge .jh .tag{font-size:8.5px;padding:2px 6px}
+.cp-judge .jt{margin-left:auto;font-family:"Bahnschrift","Segoe UI",sans-serif;font-size:8.5px;color:#8490A3}
+.cp-judge .one{flex:1;display:grid;grid-template-columns:31px 1fr;gap:7px;align-items:center;font-size:10.5px;line-height:1.55;border-top:1px dashed #E3E9F3;padding:2px 0}
+.cp-judge .one:first-of-type{border-top:0}
+.cp-judge .one span{color:#7B8699;font-size:9px;letter-spacing:.04em}
+.cp-judge .one b{color:#38455A;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cp-judge .jfoot{display:flex;justify-content:space-between;gap:8px;margin-top:8px;font-size:9px;color:#8490A3;white-space:nowrap;padding-top:8px;border-top:1px solid #E6ECF5}
+.cp-judge .lk{color:var(--cp-blue);font-weight:600}
+
+/* 今日任务 */
+.cp-tasks{grid-area:tasks;display:flex;flex-direction:column;padding:18px 14px 14px}
+.cp-tasks .ch{gap:4px;margin-bottom:10px}
+.cp-tasks .cp-chleft{display:block}
+.cp-tasks .cp-chleft .sub{display:block;margin-top:2px}
+.cp-tasks .ch h3{font-size:13px}
+.cp-tasks .tag.green{font-size:8px;padding:2px 6px}
+#cpTasks{flex:1;min-height:0;display:flex;flex-direction:column}
+.cp-tasks .now{display:flex;align-items:center;justify-content:space-between;gap:6px;background:#F2F6FF;border:1px solid #DCE7FA;border-radius:8px;padding:8px 9px;font-size:10px;flex:none}
+.cp-tasks .now b{color:var(--cp-blue);font-weight:700;font-size:10px}
+.cp-tasks .now small{color:#7A8496;font-size:8px}
+.cp-tasks .tasklist{flex:1;min-height:0;display:flex;flex-direction:column;margin-top:6px}
+.cp-tasks .trow{flex:1;display:grid;grid-template-columns:39px 1fr;grid-template-rows:1fr 1fr;column-gap:7px;align-content:center;padding:6px 0 6px 3px;border-bottom:1px solid #E9EEF6;font-size:10px;position:relative}
+.cp-tasks .trow:last-child{border-bottom:0}
+.cp-tasks .trow::before{content:"";position:absolute;left:-7px;top:50%;width:4px;height:4px;border-radius:50%;background:#9FB6DA;transform:translateY(-50%)}
+.cp-tasks .trow time{grid-row:1/3;align-self:center;font-family:"Bahnschrift","Segoe UI",sans-serif;font-size:12px;color:#27364C;font-weight:600}
+.cp-tasks .trow .nm{color:#435268;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;align-self:end}
+.cp-tasks .trow .lf{color:#8490A3;font-size:8.5px;font-variant-numeric:tabular-nums;align-self:start}
+.cp-tasks .tf{display:flex;justify-content:space-between;gap:5px;margin-top:7px;padding-top:7px;border-top:1px solid #E9EEF6;font-size:8.5px;color:#8490A3;flex:none}
+.cp-tasks .lk{color:var(--cp-blue);font-weight:600}
+.cp-tasks .cp-empty{font-size:10px;padding:12px 0}
+
+/* 系统健康 */
+.cp-health{grid-area:health;display:flex;flex-direction:column;padding:18px 14px 14px}
+.cp-health .ch{gap:4px;margin-bottom:10px}
+.cp-health .cp-chleft{display:block}
+.cp-health .cp-chleft .sub{display:block;margin-top:2px}
+.cp-health .ch h3{font-size:13px}
+.cp-health .tag.green{font-size:8px;padding:2px 6px}
+#cpHealth{flex:1;min-height:0;display:flex;flex-direction:column}
+.cp-health .hrow{flex:1;display:flex;align-items:center;justify-content:space-between;gap:5px;padding:3px 0;border-bottom:1px solid #E9EEF6;font-size:10px}
+.cp-health .hrow:last-child{border-bottom:0}
+.cp-health .hrow span{color:#6E7A90}
+.cp-health .hrow b{font-weight:600;font-size:9px;color:#435268;font-variant-numeric:tabular-nums;background:#F2F5FA;border-radius:4px;padding:2px 5px;max-width:68%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cp-health .hrow b.ok{color:#236A53;background:#EAF5EE}
+.cp-health .hrow b.warn{color:#95631A;background:#FBF0D8}
+.cp-health .hrow b.bad{color:#A23831;background:#FBEAE8}
+
+/* 今日四份文档 */
+.cp-docs{grid-area:docs;display:flex;flex-direction:column;padding:18px 20px 14px}
+.cp-docs .ch{margin-bottom:10px}
+#cpDocs{flex:1;min-height:0}
+.cp-docs .dgrid{height:100%;display:grid;grid-template-columns:repeat(4,1fr);gap:9px}
+.cp-doc{position:relative;background:#F7F9FD;border:1px solid #E5EAF4;border-radius:10px;padding:10px 12px 9px;min-width:0;cursor:pointer;display:flex;flex-direction:column;transition:border-color .18s,transform .18s,box-shadow .18s}
+.cp-doc:hover{border-color:#B8CAE6;transform:translateY(-2px);box-shadow:0 12px 24px -20px rgba(30,55,95,.35)}
+.cp-doc .dh{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:10px;flex:none}
+.cp-doc .dh span:first-child{color:#38455A;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cp-doc .dh .tag{font-size:8px;padding:1px 5px;border-radius:4px}
+.cp-doc .num{margin-top:auto;font-family:"Bahnschrift","Segoe UI",sans-serif;font-size:36px;line-height:.95;font-weight:600;color:#202A3A;letter-spacing:-.02em}
+.cp-doc .num small{font-family:"Microsoft YaHei",sans-serif;font-size:9px;font-weight:400;color:#8490A3;margin-left:3px}
+.cp-doc .dm{font-size:8.5px;color:#8490A3;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cp-doc .dl{margin-top:7px;font-size:8.5px;color:var(--cp-blue);font-weight:600;letter-spacing:.03em}
+.cp-doc::after{content:"↗";position:absolute;right:12px;bottom:9px;font-size:12px;color:#93A6C3}
+.cp-doc.miss{background:#F7F9FD}
+.cp-doc.miss .num{color:#948A75;font-size:22px;margin-top:auto}
+.cp-doc.miss .dl{color:#8D826D}
+
+/* 快捷动作：深色收口 */
+.cp-actions{grid-area:actions;display:flex;flex-direction:column;padding:16px 18px 14px;background:#FFFFFF;border-color:var(--cp-line);color:var(--cp-ink)}
+.cp-actions .ch{border-bottom-color:var(--cp-line2);margin-bottom:10px}
+.cp-actiongrid{flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:repeat(3,1fr);gap:7px;margin-top:2px}
+.cp-actiongrid .btn{padding:0 10px;font-size:10.5px;text-align:center;background:#F7F9FD;border:1px solid #E2E8F1;color:#334155;border-radius:7px}
+.cp-actiongrid .btn:hover{background:#F1F5FD;border-color:#B9CBE8;color:var(--cp-blue)}
+.cp-actiongrid .btn.pri{background:var(--cp-blue2);border-color:var(--cp-blue2);color:#FFFFFF;font-weight:600}
+.cp-actiongrid .btn.pri:hover{background:#1D4ED8;border-color:#1D4ED8;color:#FFFFFF}
+.cp-actionnote{margin-top:8px;font-size:8.5px;color:#8490A3;text-align:left;flex:none}
+.cp-footline{display:flex;justify-content:space-between;gap:12px;margin-top:8px;font-size:8.5px;color:#8490A3;padding:0 2px;flex-wrap:wrap;letter-spacing:.01em}
+.cp-footline b{color:#334155;font-weight:600}
+.cp-empty{font-size:10px;color:#7A8496;padding:12px 0;text-align:center}
+
+/* 宽屏铺满并让卡片内部随高度填充 */
+@media (min-width:1241px){
+  body.is-cockpit .content{height:calc(100vh - 56px);overflow:auto;display:flex;flex-direction:column;padding-top:20px;padding-bottom:14px}
+  body.is-cockpit .cockpit{flex:1;min-height:0;display:flex;flex-direction:column}
+  .cp-gold-hero,.cp-stock-hero,.cp-judge,.cp-tasks,.cp-health,.cp-docs,.cp-actions{display:flex;flex-direction:column}
+  .cp-tasks #cpTasks,.cp-health #cpHealth,.cp-docs #cpDocs{flex:1;min-height:0}
+  .cp-docs .dgrid{height:100%}
+  .cp-actions .cp-actiongrid{flex:1;min-height:0}
+}
+
+@media (max-width:1240px){
+  body.is-cockpit .content{padding:16px}
+  .cp-band{grid-template-columns:1fr 1fr}
+  .cp-band-top .cp-cal,.cp-band-mid .cp-judge,.cp-band-bot .cp-docs,.cp-band-bot .cp-actions{grid-column:1/-1}
+  .cp-gold-hero,.cp-stock-hero{min-height:300px}
+  .cp-cal{min-height:360px}
+  .cp-judge{min-height:300px}
+  .cp-tasks,.cp-health{min-height:230px}
+  .cp-docs,.cp-actions{min-height:210px}
+}
+@media (max-width:980px){
+  .cp-masthead{align-items:flex-start;flex-direction:column;gap:12px}
+  .cp-band{grid-template-columns:1fr}
+  .cp-band-top .cp-cal,.cp-band-mid .cp-judge,.cp-band-bot .cp-docs,.cp-band-bot .cp-actions{grid-column:auto}
+  .cp-cal{min-height:380px}
+  .cp-judge{min-height:340px}
+  .cp-tasks,.cp-health{min-height:220px}
+  .cp-docs .dgrid{grid-template-columns:1fr 1fr}
+  .cp-docs,.cp-actions{min-height:250px}
+  .cp-actiongrid{grid-template-columns:repeat(3,1fr)}
+}
+
+
+
+
+
+/* 局域网同步与邮件防重：五列精简表，卡片位于存储与清理下方 */
+.sw:disabled{opacity:.42;cursor:not-allowed}
+.sync-summary{display:flex;gap:10px;flex-wrap:wrap;margin:2px 0 10px}
+.sync-summary>div{background:var(--surface2);border:1px solid var(--line);border-radius:8px;padding:7px 10px;min-width:150px}
+.sync-summary span{display:block;font-size:10px;color:var(--ink3);margin-bottom:2px}
+.sync-summary b{font-size:12px;font-weight:650;color:var(--ink)}
+.sync-table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:9px}
+.sync-table{width:100%;border-collapse:collapse;font-size:11.5px}
+.sync-table thead th{background:#F7F9FD;color:var(--ink3);font-size:10px;font-weight:600;text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+.sync-table thead th:last-child,.sync-table thead th:nth-last-child(2){text-align:center}
+.sync-table td{padding:8px 10px;border-bottom:1px solid var(--line2);white-space:nowrap}
+.sync-table tr:last-child td{border-bottom:0}
+.sync-table td.ctr{text-align:center}
+.sync-table .dev{display:flex;align-items:center;gap:7px;min-width:150px}
+.sync-table .dot{width:7px;height:7px;border-radius:50%;background:#C8D1DF;flex:0 0 auto}
+.sync-table .dot.on{background:#16A36A;box-shadow:0 0 0 3px rgba(22,163,106,.12)}
+.sync-table .dev b{font-weight:650}
+.sync-table .tag{margin-left:2px}
+.sync-codebox{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--surface2);border:1px solid var(--line);border-radius:8px;padding:8px 11px;margin-top:10px}
+.sync-codebox span{font-size:11px;color:var(--ink3);margin-right:8px}
+.sync-codebox b{font-family:ui-monospace,Consolas,monospace;font-size:18px;letter-spacing:4px;color:var(--brand)}
+.sync-discover{display:flex;flex-direction:column;gap:5px;font-size:11.5px}
+.sync-discover .sd{display:flex;align-items:center;gap:8px;padding:7px 9px;background:var(--surface2);border-radius:7px}
+.sync-discover .sd b{font-weight:600}
+.sync-discover .sd .mono{color:var(--ink3);font-family:ui-monospace,Consolas,monospace}
+.sync-discover .sd button{margin-left:auto}

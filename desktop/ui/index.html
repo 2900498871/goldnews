@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>日常小助手</title>
-<link rel="stylesheet" href="/ui/style.css?v=20261128stocks6">
+<link rel="stylesheet" href="/ui/style.css?v=20261128cockpit8">
 </head>
 <body class="kind-desktop">
 <div class="app">
@@ -31,10 +31,10 @@
 
   <div class="layout">
     <aside class="sidebar" id="sidebar">
+      <button class="nav on" data-page="cockpit" onclick="go('cockpit')"><span>▦</span>总览</button>
+      <button class="nav" data-page="overview" onclick="go('overview')"><span>◉</span>黄金总览</button>
       <button class="nav" data-page="stocks" onclick="go('stocks')"><span>◫</span>股市总览</button>
-      <button class="nav on" data-page="overview" onclick="go('overview')"><span>▦</span>黄金总览</button>
-      <button class="nav" data-page="insight" onclick="go('insight')"><span>◈</span>资讯与 AI 研判</button>
-      <button class="nav" data-page="holding" onclick="go('holding')"><span>◉</span>持仓与交易</button>
+      <button class="nav" data-page="holding" onclick="go('holding')"><span>◎</span>持仓与交易</button>
       <button class="nav" data-page="daily" onclick="go('daily')"><span>▤</span>每日新闻</button>
       <button class="nav" data-page="history" onclick="go('history')"><span>◷</span>时段新闻研判</button>
       <button class="nav" data-page="multisite" onclick="go('multisite')"><span>▥</span>多平台中心</button>
@@ -47,6 +47,81 @@
     </aside>
 
     <main class="content">
+
+      <!-- 总览：软件驾驶舱 -->
+      <section class="page active cockpit cp-v2" id="page-cockpit">
+        <div class="cp-masthead">
+          <div class="cp-mast-main">
+            <div class="cp-eyebrow">GOLD DESK · DAILY COCKPIT</div>
+            <div class="cp-headline"><h1>今日总览</h1><span class="cp-asof" id="cpAsOf">—</span></div>
+            <p class="cp-sub" id="cpSub">黄金、市场与日程，一屏看完</p>
+          </div>
+          <div class="cp-mast-actions">
+            <button class="cp-act" onclick="cpOpenDigest()"><span class="ic">▤</span>打开每日文档</button>
+            <button class="cp-act pri" onclick="loadCockpit(true)"><span class="ic">↻</span>刷新全部</button>
+          </div>
+        </div>
+        <div class="cp-strip cp-ticker" id="cpStrip"><span class="hint">正在读取本机状态…</span></div>
+
+        <div class="cp-bento">
+          <div class="cp-band cp-band-top">
+            <section class="card cp-card cp-cal">
+              <div class="ch cp-ch">
+                <div class="cp-chleft"><h3>日历</h3><span class="sub">日程与节点</span></div>
+                <div class="cp-calnav"><button class="arr" onclick="cpShiftMonth(-1)">‹</button><b id="cpCalTitle">—</b><button class="arr" onclick="cpShiftMonth(1)">›</button></div>
+                <span class="tag blue" id="cpCalToday">今天</span>
+              </div>
+              <div id="cpCal"><div class="empty">正在生成日历…</div></div>
+            </section>
+
+            <section class="card cp-card cp-gold cp-gold-hero" id="cpGoldCard" onclick="go('overview')">
+              <div id="cpGold"><div class="empty">正在读取金价…</div></div>
+            </section>
+
+            <section class="card cp-card cp-stock cp-stock-hero" id="cpStockCard" onclick="go('stocks')">
+              <div id="cpStock"><div class="empty">正在读取全球股市…</div></div>
+            </section>
+          </div>
+
+          <div class="cp-band cp-band-mid">
+            <section class="card cp-card cp-judge">
+              <div class="ch"><div class="cp-chleft"><h3>今日判断</h3><span class="sub" id="cpJudgeMeta">短期 / 中长期 / 风险 / 观察点</span></div><span class="cp-live">LIVE</span></div>
+              <div id="cpJudge"><div class="empty">正在读取研判…</div></div>
+            </section>
+
+            <section class="card cp-card cp-tasks">
+              <div class="ch"><div class="cp-chleft"><h3>今日任务</h3><span class="sub">调度计划</span></div><span class="tag green" id="cpTaskTag">空闲</span></div>
+              <div id="cpTasks"><div class="empty">正在读取任务…</div></div>
+            </section>
+
+            <section class="card cp-card cp-health">
+              <div class="ch"><div class="cp-chleft"><h3>系统健康</h3><span class="sub">本机自检</span></div><span class="tag green" id="cpHealthTag">本端</span></div>
+              <div id="cpHealth"><div class="empty">正在检查…</div></div>
+            </section>
+          </div>
+
+          <div class="cp-band cp-band-bot">
+            <section class="card cp-card cp-docs">
+              <div class="ch"><div class="cp-chleft"><h3>今日四份文档</h3><span class="sub" id="cpDocsMeta">—</span></div><span class="cp-docmark">DAILY BRIEFS</span></div>
+              <div id="cpDocs"><div class="empty">正在读取今日文档…</div></div>
+            </section>
+
+            <section class="card cp-card cp-actions">
+              <div class="ch"><div class="cp-chleft"><h3>快捷动作</h3><span class="sub">只做低风险操作</span></div><span class="cp-dotmark">●</span></div>
+              <div class="cp-actiongrid">
+                <button class="btn sm" onclick="quickFetch('refresh_prices')">刷新黄金</button>
+                <button class="btn sm" onclick="stockFetch('refresh')">刷新股市</button>
+                <button class="btn sm" onclick="runDailyAll()">生成今日文档</button>
+                <button class="btn sm" onclick="exportBackup()">立即备份</button>
+                <button class="btn sm" onclick="go('tasks')">打开任务中心</button>
+                <button class="btn sm pri" onclick="cpOpenDigest()">打开每日文档</button>
+              </div>
+              <div class="cp-actionnote">行情与研判仅供参考，不构成投资建议</div>
+            </section>
+          </div>
+        </div>
+        <div class="cp-footline"><span>数据可能延迟，报价与研判仅供参考，不构成投资建议</span><span>本地数据 · 不上传持仓与密钥 · 自检 <b id="cpFootCheck">—</b></span></div>
+      </section>
 
       <!-- 0 股市总览 -->
       <section class="page" id="page-stocks">
@@ -72,15 +147,23 @@
           <div id="stGroups"></div>
         </div>
         <div class="card st-news">
-          <div class="ch"><h3>最新要闻</h3><span class="sub" id="stNewsCount">—</span></div>
+          <div class="ch"><h3>最新股市资讯</h3><span class="sub" id="stNewsCount">—</span></div>
           <div id="stNews"><div class="empty">暂无要闻</div></div>
         </div>
         <div class="disclaimer" id="stNote">行情来自公开行情接口，可能延迟，仅供信息参考，不构成投资建议；红涨绿跌，↑ / ↓ 同时标注方向。走势图为区间归一化比较，不代表未来收益。</div>
+        <div class="fetchbar"><b>手动获取</b>
+          <button class="btn sm" onclick="stockFetch('refresh')">刷新报价</button>
+          <button class="btn sm" onclick="stockFetch('news')">获取资讯</button>
+          <button class="btn sm" onclick="stockFetch('insight')">重新研判</button>
+          <button class="btn sm pri" onclick="stockFetch('all')">一键获取并研判</button>
+          <button class="btn sm" onclick="stockFetch('daily',true)">生成快报并发信</button>
+          <span id="stFetchSt" class="fetchst">尚未手动获取</span>
+        </div>
       </section>
 
 
       <!-- 1 总览 -->
-      <section class="page active" id="page-overview">
+      <section class="page" id="page-overview">
         <div class="phead"><div><h2>黄金总览</h2><p id="ovSub">加载中…</p></div>
           <div class="acts"><span class="tag line" id="ovVer">—</span><button class="btn sm" onclick="loadState()">刷新</button></div></div>
         <div id="ovPriceCards" class="cards ov-cards"></div>
@@ -106,23 +189,7 @@
         </div>
       </section>
 
-      <!-- 3 研判 -->
-      <section class="page" id="page-insight">
-        <div class="phead"><div><h2>资讯与 AI 研判</h2><p>结构化输入 → 短期 / 长期走向预判 + 条件化投资建议 · 不给买卖点位与仓位比例</p></div>
-          <div class="acts"><span class="tag line" id="inBudget">—</span></div></div>
-        <div class="fetchbar"><b>手动操作</b>
-          <button class="btn sm" onclick="quickFetch('fetch_news')">立即获取资讯</button>
-          <button class="btn sm" onclick="quickFetch('re_analyze')">重新研判</button>
-          <button class="btn sm pri" onclick="quickFetch('fetch_and_analyze')">一键获取并研判</button>
-          <button class="btn sm" onclick="quickFetch('daily',true)">生成日报并发信</button>
-          <span id="inFetchSt" class="fetchst">—</span>
-        </div>
-        <div class="grid2">
-          <div class="card"><div class="ch"><h3>要闻列表</h3><span class="sub" id="inNewsCount">—</span></div><div id="inNews"></div></div>
-          <div class="card"><div class="ch"><h3>研判详情</h3><span class="sub">DeepSeek 结构化输出</span></div><div id="inSignal"></div></div>
-        </div>
-        <div class="card mt"><div class="ch"><h3>历史报告</h3><span class="sub">本端生成，可预览 HTML / 纯文本</span></div><div id="inReports"></div></div>
-      </section>
+      <!-- 3 研判页面已并入「每日新闻 → 每日黄金」，旧路由自动跳转 -->
 
       <!-- 3.5 时段新闻研判 -->
       <section class="page" id="page-history">
@@ -197,17 +264,32 @@
         <div class="card mt"><div class="ch"><h3>本端审计日志</h3></div><div id="hdAudit"></div></div>
       </section>
 
-      <!-- 5.5 每日新闻 / 每日资讯 -->
+      <!-- 5.5 每日新闻 / 每日黄金 / 每日股市 / 每日军事新闻 -->
       <section class="page" id="page-daily">
-        <div class="phead"><div><h2>每日新闻 · 每日资讯 · 军事新闻</h2><p id="dlSub">央视新闻 + 互联网热搜 → AI 总结 → 每日本地文档 → 周期汇总发送到邮箱</p></div>
+        <div class="phead"><div><h2>每日新闻 · 每日黄金 · 每日股市 · 每日军事新闻</h2><p id="dlSub">央视新闻 + 互联网热搜 / 财经要闻 + AI 研判 / 全球股市资讯 + AI 研判 / 军事新闻 · 每日文档与周期汇总</p></div>
           <div class="acts"><button class="btn sm" id="dlOpenBtn" onclick="openDocFolder()">打开文档文件夹</button>
             <button class="btn sm" onclick="previewMail('day')">预览合并邮件</button>
             <button class="btn sm" onclick="exportBackup()">备份全部</button>
             <button class="btn sm pri" id="dlRunBtn" onclick="runDaily()">立即采集并 AI 总结</button></div></div>
         <div class="ktabs" id="dlKind">
           <button class="ktab on" data-kind="news" onclick="setDailyKind('news')">每日新闻（央视 + 热搜）</button>
-          <button class="ktab" data-kind="brief" onclick="setDailyKind('brief')">每日资讯（资讯与 AI 研判）</button>
+          <button class="ktab" data-kind="brief" onclick="setDailyKind('brief')">每日黄金（资讯与 AI 研判）</button>
+          <button class="ktab" data-kind="stock" onclick="setDailyKind('stock')">每日股市（资讯与 AI 研判）</button>
           <button class="ktab" data-kind="mil" onclick="setDailyKind('mil')">每日军事新闻（国内 + 国际）</button>
+        </div>
+        <div class="fetchbar" id="dlGoldBar" style="display:none"><b>手动操作</b>
+          <button class="btn sm" onclick="quickFetch('fetch_news')">立即获取资讯</button>
+          <button class="btn sm" onclick="quickFetch('re_analyze')">重新研判</button>
+          <button class="btn sm pri" onclick="quickFetch('fetch_and_analyze')">一键获取并研判</button>
+          <button class="btn sm" onclick="quickFetch('daily',true)">生成日报并发信</button>
+          <span id="dlGoldFetchSt" class="fetchst">—</span>
+        </div>
+        <div class="fetchbar" id="dlStockBar" style="display:none"><b>手动操作</b>
+          <button class="btn sm" onclick="stockFetch('news')">立即获取资讯</button>
+          <button class="btn sm" onclick="stockFetch('insight')">重新研判</button>
+          <button class="btn sm pri" onclick="stockFetch('all')">一键获取并研判</button>
+          <button class="btn sm" onclick="stockFetch('daily',true)">生成日报并发信</button>
+          <span id="dlStockFetchSt" class="fetchst">—</span>
         </div>
         <div class="grid2 mt">
           <div class="card" onclick="viewTodayDoc()" style="cursor:pointer" title="点击查看今日完整文档">
@@ -224,6 +306,20 @@
         <div class="card mt"><div class="ch"><h3 id="dlListTitle">今日新闻列表</h3><span class="sub" id="dlListSub">按栏目 / 平台排名排列，点击标题可打开原文</span></div>
           <div class="ktabs" id="dlSrcTabs"></div>
           <div id="dlList"></div></div>
+        <div class="card mt" id="dlGoldSignalCard" style="display:none"><div class="ch"><h3>研判详情</h3><span class="sub">DeepSeek 结构化输出 · 原「资讯与 AI 研判」页</span></div><div id="dlGoldSignal"><div class="empty">尚未研判</div></div></div>
+        <div class="card mt" id="dlStockSignalCard" style="display:none"><div class="ch"><h3>研判详情</h3><span class="sub">DeepSeek 结构化输出 · 每日股市</span></div><div id="dlStockSignal"><div class="empty">尚未研判</div></div></div>
+        <div class="card mt" id="dlGoldReportsCard" style="display:none"><div class="ch"><h3>历史报告</h3><span class="sub">本端生成，可预览 HTML / 纯文本 · 每页 6 条</span></div><div id="dlGoldReports"><div class="empty">暂无报告</div></div>
+          <div class="btnrow" id="dlGoldReportPager" style="display:none;justify-content:flex-end">
+            <button class="btn sm" onclick="reportPage('gold',-1)">上一页</button>
+            <span class="hint" id="dlGoldReportPageInfo" style="margin:0 8px"></span>
+            <button class="btn sm" onclick="reportPage('gold',1)">下一页</button>
+          </div></div>
+        <div class="card mt" id="dlStockReportsCard" style="display:none"><div class="ch"><h3>历史报告</h3><span class="sub">本端生成，可预览 HTML / 纯文本 · 每页 6 条</span></div><div id="dlStockReports"><div class="empty">暂无报告</div></div>
+          <div class="btnrow" id="dlStockReportPager" style="display:none;justify-content:flex-end">
+            <button class="btn sm" onclick="reportPage('stock',-1)">上一页</button>
+            <span class="hint" id="dlStockReportPageInfo" style="margin:0 8px"></span>
+            <button class="btn sm" onclick="reportPage('stock',1)">下一页</button>
+          </div></div>
         <div class="card mt"><div class="ch"><h3>历史文档与汇总记录</h3><span class="sub">日历选日 / 关键词搜索 · 点日期预览 · 可导出或重新生成</span></div>
           <div class="btnrow" style="margin-bottom:10px">
             <input id="dlMonth" type="month" class="mini" style="width:150px" onchange="onMonthChange()">
@@ -235,7 +331,7 @@
           </div>
           <div class="btnrow" style="margin-bottom:10px">
             <button class="btn sm" onclick="exportDailyRange('news')">导出本板块</button>
-            <button class="btn sm" onclick="exportDailyRange('all')">导出三板块</button>
+            <button class="btn sm" onclick="exportDailyRange('all')">导出四板块</button>
             <button class="btn sm" onclick="exportTodayDoc('doc')">导出今日 Word</button>
             <button class="btn sm" onclick="exportTodayDoc('pdf')">导出今日 PDF</button>
           </div>
@@ -307,13 +403,23 @@
           <div id="taskFailures" class="mt"><div class="empty">读取中…</div></div>
         </div>
 
-        <div class="card mt"><div class="ch"><h3>最近执行</h3><span class="sub" id="taskTimelineSub">文档、汇总与采集任务 · 价格轮询已折叠</span></div>
+        <div class="card mt"><div class="ch"><h3>最近执行</h3><span class="sub" id="taskTimelineSub">文档、汇总与采集任务 · 每页 6 条 · 价格轮询已折叠</span></div>
           <div class="hint">点击任意一条可查看任务详情、运行结果和错误原因。</div>
           <div id="taskTimeline"><div class="empty">读取中…</div></div>
           <div class="btnrow" id="taskPager" style="display:none;justify-content:flex-end">
             <button class="btn sm" id="taskPrev" onclick="taskPage(-1)">上一页</button>
             <span class="hint" id="taskPageInfo" style="margin:0 8px"></span>
             <button class="btn sm" id="taskNext" onclick="taskPage(1)">下一页</button>
+          </div>
+        </div>
+
+        <div class="card mt"><div class="ch"><h3>最近邮件</h3><span class="sub" id="taskMailSub">最近邮件记录 · 每页 6 条</span></div>
+          <div class="hint">展示最近发送的日报、快报与汇总邮件；有报告记录的邮件可直接打开预览。</div>
+          <div id="taskMailList"><div class="empty">读取中…</div></div>
+          <div class="btnrow" id="mailPager" style="display:none;justify-content:flex-end">
+            <button class="btn sm" id="mailPrev" onclick="mailPage(-1)">上一页</button>
+            <span class="hint" id="mailPageInfo" style="margin:0 8px"></span>
+            <button class="btn sm" id="mailNext" onclick="mailPage(1)">下一页</button>
           </div>
         </div>
       </section>
@@ -323,7 +429,7 @@
         <div class="phead"><div><h2>设置</h2><p>本端配置 · 只保存在本机</p></div>
           <div class="acts"><span class="tag blue" id="setVer">—</span><button class="btn sm" onclick="loadConfig()">重新载入</button></div></div>
 
-        <div class="warn"><b>单端说明：</b>本版只有 Windows 桌面端一个程序，<b>不再提供手机端 APK</b>。配置、数据库与密钥都只保存在本机，没有跨端同步；定时推送也只由本端发出，不会出现两处重复发信。</div>
+        <div class="warn"><b>多端说明：</b>本版仍是 Windows 桌面端一个程序，配置、数据库与密钥都只保存在本机。<b>开启「局域网同步与邮件防重」后</b>，同一局域网内、发件邮箱相同的多台设备共用一套邮件账本，同一封业务邮件只由其中一台发出；不是云同步，也不跨手机端。</div>
 
         <div class="card"><div class="ch"><h3>本端定时推送总开关</h3><span class="sub">关闭后本端不自动发信，仍可手动获取</span></div>
           <div class="row"><div><div class="t">自动定时推送</div><div class="d" id="setNext">下一次推送 —</div></div>
@@ -423,7 +529,7 @@
           <div class="hint mt">时点可增删改、改类型、启停、清空；保存后本端调度器即时热重载。</div>
         </div>
 
-        <div class="card mt"><div class="ch"><h3>每日内容（新闻 · 资讯 · 军事）</h3><span class="sub">一套时间与汇总周期 → 三份本地文档 → AI 合成一封邮件</span></div>
+        <div class="card mt"><div class="ch"><h3>每日内容（新闻 · 黄金 · 股市 · 军事）</h3><span class="sub">一套时间与汇总周期 → 四份本地文档 → AI 合成一封邮件</span></div>
           <div class="form gridform">
             <label>启用每日内容 <button class="sw on" id="f_da_enabled" onclick="tog(this)"><i></i></button></label><div></div>
             <label>每日生成时间</label><input id="f_da_time" type="time" value="20:30">
@@ -431,7 +537,7 @@
             <label>发送合并邮件 <button class="sw" id="f_da_mail" onclick="tog(this)"><i></i></button></label><div></div>
             <label>补生成最近几天</label><input id="f_da_catchup" type="number" value="2" min="0" max="7">
           </div>
-          <div class="hint mt">到点后依次生成「每日新闻 → 每日资讯 → 每日军事新闻」三份文档（页签与本地文件都照旧保留），再把三份 AI 总结交给 AI 合成一封邮件发出，不再一天发三封。</div>
+          <div class="hint mt">到点后依次生成「每日新闻 → 每日黄金 → 每日股市 → 每日军事新闻」四份文档（页签与本地文件都照旧保留），再把四份 AI 总结交给 AI 合成一封邮件发出，不再一天发多封。</div>
           <div class="ch mt"><h3>周期汇总</h3><span class="sub">三个模块各出汇总文档 → AI 合成一封汇总邮件</span></div>
           <div class="form gridform">
             <label>汇总周期（可多选）</label>
@@ -446,9 +552,9 @@
             <label>自定义间隔天数</label><input id="f_da_custom" type="number" value="15" min="1" max="3650">
             <label>汇总生成时间</label><input id="f_da_dtime" type="time" value="21:30">
             <label>汇总发送到邮箱 <button class="sw on" id="f_da_dmail" onclick="tog(this)"><i></i></button></label><div></div>
-            <label>文档保存目录</label><input id="f_doc_dir" placeholder="留空 = 数据目录（每日新闻 / 每日资讯 / 每日军事新闻 / 每日综合）">
+            <label>文档保存目录</label><input id="f_doc_dir" placeholder="留空 = 数据目录（每日新闻 / 每日黄金 / 每日股市 / 每日军事新闻 / 每日综合）">
           </div>
-          <div class="ch mt"><h3>各模块采集范围</h3><span class="sub">只影响三个页签与本地文档，不影响上面的时间与邮件</span></div>
+          <div class="ch mt"><h3>各模块采集范围</h3><span class="sub">只影响四个页签与本地文档，不影响上面的时间与邮件</span></div>
           <div class="form gridform">
             <label>采集央视新闻 <button class="sw on" id="f_dn_cctv" onclick="tog(this)"><i></i></button></label>
             <div class="inline">每个栏目最多 <input id="f_dn_cctv_max" type="number" value="20" min="5" max="100" class="mini"> 条</div>
@@ -462,15 +568,17 @@
               <label class="chk"><input type="checkbox" id="f_dn_hs_bilibili"> B站</label>
               <label class="chk"><input type="checkbox" id="f_dn_hs_zhihu"> 知乎</label>
             </div>
-            <label>每日资讯当日要闻最多条数</label><input id="f_bf_max" type="number" value="40" min="5" max="200">
+            <label>每日黄金当日要闻最多条数</label><input id="f_bf_max" type="number" value="40" min="5" max="200">
+            <label>每日股市当日资讯最多条数</label><input id="f_st_max" type="number" value="40" min="5" max="200">
             <label>每日军事新闻最多条数</label><input id="f_mn_max" type="number" value="60" min="5" max="200">
           </div>
           <div class="btnrow"><button class="btn pri" onclick="saveDailyAll()">保存每日内容设置</button>
-            <button class="btn" onclick="runDailyAll()">立即生成三份并合并发信</button>
+            <button class="btn" onclick="runDailyAll()">立即生成四份并合并发信</button>
             <button class="btn" onclick="previewMail('day')">预览合并邮件</button>
             <button class="btn" onclick="openSetup()">配置向导</button>
             <button class="btn" onclick="go('daily')">打开每日新闻</button>
-            <button class="btn" onclick="go('daily');setDailyKind('brief')">打开每日资讯</button>
+            <button class="btn" onclick="go('daily');setDailyKind('brief')">打开每日黄金</button>
+            <button class="btn" onclick="go('daily');setDailyKind('stock')">打开每日股市</button>
             <button class="btn" onclick="go('daily');setDailyKind('mil')">打开军事新闻</button></div>
           <div id="daProgress" class="hint mt" style="display:none"></div>
           <div class="hint mt">汇总周期可多选：每周 = 上一个自然周（周一至周日），周一到期；每月 = 上一个自然月；电脑当时关机，下次开机到点会自动补做。汇总时间建议晚于生成时间，这样当天文档也会计入汇总。发送邮件需先在上方启用 SMTP。</div>
@@ -497,17 +605,28 @@
             <button class="btn" onclick="exportTrades()">导出持仓 CSV</button></div>
         </div>
 
-        <div class="card mt"><div class="ch"><h3>到价 / 均线提醒</h3><span class="sub">行情采集到就检查；同一条规则在冷却时间内不重复发信</span></div>
-          <div class="form gridform">
-            <label>启用提醒 <button class="sw on" id="f_al_enabled" onclick="tog(this)"><i></i></button></label><div></div>
-            <label>命中后发邮件 <button class="sw on" id="f_al_mail" onclick="tog(this)"><i></i></button></label><div></div>
-            <label>同一规则冷却（小时）</label><input id="f_al_cooldown" type="number" value="12" min="0" max="240">
-            <label>报价最大时效（分钟）</label><input id="f_al_max_age" type="number" value="15" min="1" max="1440">
+        <div class="card mt" id="syncCard"><div class="ch"><h3>局域网同步与邮件防重</h3>
+          <span class="sub">同一局域网多台设备共用一套邮件账本，同一封邮件只由一台发出</span>
+          <span class="tag line" id="syncOnlineTag">本机</span></div>
+          <div class="sync-summary">
+            <div><span>本机地址</span><b id="syncIp">—</b></div>
+            <div><span>本机邮箱</span><b id="syncMail">—</b></div>
+            <div><span>最近同步</span><b id="syncLast">—</b></div>
+            <div><span>最近全量</span><b id="syncFullLast">—</b></div>
           </div>
-          <div id="alertList" class="mt"></div>
-          <div class="btnrow"><button class="btn sm" onclick="addAlert()">新增一条提醒</button>
-            <button class="btn pri sm" onclick="saveAlerts()">保存提醒设置</button></div>
-          <div class="hint mt">价格默认看 Au99.99；「涨幅/跌幅」按本端上一个快照计算；MA20 用最近 20 条本端报价。提醒只描述条件命中，不构成买卖建议。</div>
+          <div class="sync-table-wrap">
+            <table class="sync-table">
+              <thead><tr><th>设备</th><th>IP 地址</th><th>邮箱</th><th>自动同步</th><th>邮件防重</th></tr></thead>
+              <tbody id="syncList"><tr><td colspan="5" class="empty">正在读取同步状态…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="hint mt" id="syncTip">自动同步关闭时，本机不参与局域网账本；邮件防重仅在「自动同步开 + 本机 SMTP 已配置」时生效。对方的开关需要在对方电脑上修改。</div>
+          <div class="hint" id="syncFullTip" style="margin-top:6px"></div>
+          <div class="btnrow"><button class="btn pri" onclick="saveSyncSettings()">保存设置</button>
+            <button class="btn" onclick="syncNow()">立即同步</button>
+            <button class="btn" id="syncFullBtn" onclick="syncFull()">全量同步</button>
+            <button class="btn" onclick="openSyncAdd()">发现设备</button>
+            <button class="btn" onclick="openSyncAdd(true)">添加设备</button></div>
         </div>
 
         <div class="card mt"><div class="ch"><h3>一键自检</h3><button class="btn sm" onclick="runSelfcheck('settings')">运行</button></div>
@@ -520,6 +639,28 @@
 
     </main>
   </div>
+
+<div class="modal-mask" id="syncModal">
+  <div class="modal">
+    <h3>添加局域网设备</h3>
+    <div class="hint">在对方电脑打开「局域网同步与邮件防重」并生成 6 位配对码，然后在这里填写对方 IP 和配对码。配对成功后，两台设备互相信任。</div>
+    <div class="sync-codebox">
+      <div><span>本机配对码</span><b id="syncPairCode">—</b></div>
+      <button class="btn sm" onclick="makePairCode()">生成 / 刷新</button>
+    </div>
+    <div class="hint" id="syncPairHint">配对码 5 分钟内有效，只用于本次配对。对方设备多时，逐台添加即可。</div>
+    <div class="form gridform mt">
+      <label>对方 IP</label><input id="syncHost" placeholder="192.168.1.10">
+      <label>对方 P2P 端口</label><input id="syncPort" type="number" value="45871">
+      <label>6 位配对码</label><input id="syncCode" maxlength="6" placeholder="000000">
+      <div></div>
+    </div>
+    <div id="syncDiscoverList" class="sync-discover mt"></div>
+    <div class="btnrow"><button class="btn pri" onclick="pairSyncDevice()">开始配对</button>
+      <button class="btn" onclick="discoverSync()">搜索局域网设备</button>
+      <button class="btn" onclick="closeSyncAdd()">关闭</button></div>
+  </div>
+</div>
 
 <div class="toast" id="toast"></div>
 <div class="modal-mask" id="tradeModal">
@@ -670,6 +811,8 @@
 </div></div>
 
 <script>window.__GD_TOKEN__ = "__GD_TOKEN__";</script>
-<script src="/ui/app.js?v=20261128stocks6"></script>
+<script src="/ui/app.js?v=20261128cockpit3"></script>
 </body>
 </html>
+
+

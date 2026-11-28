@@ -565,6 +565,19 @@ def _stock_metrics(overview: dict, chart_data: dict, news: list) -> dict:
     period_pcts = [s.get("period_pct") for s in series if s.get("period_pct") is not None]
     best = max(series, key=lambda s: (s.get("period_pct") is not None, s.get("period_pct") or -999), default=None)
     worst = min(series, key=lambda s: (s.get("period_pct") is not None, s.get("period_pct") or 999), default=None)
+    regions = []
+    by_group = {}
+    for s in series:
+        p = s.get("period_pct")
+        if p is None:
+            continue
+        by_group.setdefault(s.get("group_id") or "other", {
+            "id": s.get("group_id") or "other", "name": s.get("group") or "其他", "pcts": []})["pcts"].append(p)
+    for g in by_group.values():
+        regions.append({"id": g["id"], "name": g["name"],
+                        "median_pct": round(statistics.median(g["pcts"]), 2),
+                        "count": len(g["pcts"])})
+    regions.sort(key=lambda x: x["median_pct"], reverse=True)
     return {
         "total": len(items),
         "day_up": sum(1 for p in pcts if p > 0),
@@ -576,10 +589,30 @@ def _stock_metrics(overview: dict, chart_data: dict, news: list) -> dict:
         "period_median": round(statistics.median(period_pcts), 2) if period_pcts else None,
         "period_best": {"name": best.get("name"), "pct": best.get("period_pct")} if best else None,
         "period_worst": {"name": worst.get("name"), "pct": worst.get("period_pct")} if worst else None,
+        "regions": regions,
         "news_total": len(news),
         "news_titles": [str(n.get("title") or "")[:80] for n in (news or [])[:6] if n.get("title")],
         "chart_period": chart_data.get("period", "6m"),
     }
+
+
+def _relative_market(metrics: dict) -> dict:
+    """从区域中位数里给出「相对占优市场」，只在区域之间做相对比较。"""
+    regions = metrics.get("regions") or []
+    if not regions:
+        return {"preferred_markets": [], "relative_view": "中性",
+                "basis": "区域样本不足，暂不做相对强弱判断。"}
+    top = regions[:2]
+    lead = top[0]
+    if lead["median_pct"] > 1:
+        view = "相对占优"
+    elif lead["median_pct"] > -1:
+        view = "中性"
+    else:
+        view = "相对谨慎"
+    basis = "近 6 个月区域中位数：" + "；".join(
+        "%s %+.2f%%" % (x["name"], x["median_pct"]) for x in regions) + "。"
+    return {"preferred_markets": top, "relative_view": view, "basis": basis}
 
 
 def _rule_insight(metrics: dict, news: list) -> dict:
@@ -635,6 +668,7 @@ def _rule_insight(metrics: dict, news: list) -> dict:
         "generated_at": iso_bj(),
         "available": False,
         "source": "本地规则",
+        "relative_market": _relative_market(metrics),
         "long_term": {
             "stance": stance, "direction": direction, "horizon": "6–12 个月",
             "summary": long_summary,
@@ -663,7 +697,9 @@ def _ai_insight(metrics: dict, news: list, ai) -> tuple[dict | None, str]:
         '"ai_view":{"tone":"偏强|分化|偏弱","direction":"bullish|bearish|unclear",'
         '"short":{"title":"短期研判 · 1–3 日","text":"60字内"},'
         '"mid":{"title":"中长期研判 · 1–6 月","text":"80字内"},'
-        '"risks":["..."],"watch":["..."]}}'
+        '"risks":["..."],"watch":["..."]},'
+        '"relative_market":{"preferred_markets":[{"id":"cn|hk|us|jp|eu","name":"A股|港股|美股|日经|欧洲",'
+        '"median_pct":0}],"relative_view":"相对占优|中性|相对谨慎","basis":"80字内"}}'
     )
     user = json.dumps({
         "metrics": metrics,
@@ -721,6 +757,8 @@ def _merge_ai_insight(rule: dict, ai_data: dict, reason: str) -> dict:
             vals = [str(x).strip()[:160] for x in av[key] if str(x).strip()]
             if vals:
                 out["ai_view"][key] = vals[:4]
+    # 相对占优市场由近 6 个月区域中位数排序决定，AI 只做解释，不得改写排序结果。
+    # 否则 AI 可能凭单日新闻把日经替换成美股，导致同一份研判里的规则与结论不一致。
     out["available"] = True
     out["source"] = "DeepSeek"
     out["reason"] = reason
@@ -740,7 +778,8 @@ def insight(data_dir: str, overview: dict, chart_data: dict, news: list,
             _INSIGHT_CACHE["mono"] = at
             _INSIGHT_CACHE["loaded"] = True
         age = time.time() - float(_INSIGHT_CACHE.get("mono") or 0)
-        if _INSIGHT_CACHE.get("payload") and not force and age < INSIGHT_CACHE_TTL:
+        if _INSIGHT_CACHE.get("payload") and not force and age < INSIGHT_CACHE_TTL \
+                and (_INSIGHT_CACHE["payload"] or {}).get("relative_market"):
             return _INSIGHT_CACHE["payload"]
         metrics = _stock_metrics(overview, chart_data, news)
         rule = _rule_insight(metrics, news)

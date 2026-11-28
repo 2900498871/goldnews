@@ -18,6 +18,24 @@ import time
 import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
+
+
+class LocalHTTPServer(ThreadingHTTPServer):
+    """跳过 HTTPServer.server_bind 里的 getfqdn 反向解析。
+
+    getfqdn 会触发 idna 编码器；PyInstaller 精简包里一旦缺 encodings.idna，
+    启动就会报 LookupError: unknown encoding: idna。这里直接用绑定地址当 server_name。
+    """
+
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def server_bind(self):
+        TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -82,6 +100,10 @@ class Instance:
         self.cfg = ConfigStore(self.data_dir)
         self.db = DB(os.path.join(self.data_dir, "golddesk.db"), self.cfg.instance_id)
         self.pipeline = Pipeline(self.cfg, self.db, self.log)
+        from engine.sync import SyncService
+        self.sync = SyncService(self.cfg, self.db, self.log, port, self.data_dir, inst=self)
+        self.sync.mailer = self.pipeline.mailer
+        self.pipeline.mailer.sync = self.sync
         self.history = PeriodAnalyzer(self.cfg, self.db, self.log)
         self.history_lock = threading.Lock()
         self._last_history_ts = 0.0
@@ -92,7 +114,8 @@ class Instance:
         # 「每日资讯」的素材就是「资讯与 AI 研判」页的内容：生成前先跑一次该页的新闻采集
         self.daily = DailyService(
             self.cfg, self.db, self.pipeline.ai, self.pipeline.mailer, self.log,
-            collect_brief=lambda trigger: self.pipeline.run(kind="news", trigger=trigger, send_mail=False))
+            collect_brief=lambda trigger: self.pipeline.run(kind="news", trigger=trigger, send_mail=False),
+            collect_stock=lambda trigger: self.pipeline.stock_news.collect(trigger))
         self.scheduler = Scheduler(self.cfg, self.db, self.pipeline, self.log, daily=self.daily)
         self.scheduler.start()
         self.log.info("实例启动 | kind=%s | id=%s | port=%s", self.app_kind, self.cfg.instance_id, port)
@@ -103,6 +126,7 @@ class Instance:
         s["scheduler_running"] = bool(self.scheduler.thread and self.scheduler.thread.is_alive())
         s["disclaimer"] = DISCLAIMER
         s["port"] = self.port
+        s["stock_news"] = self.db.recent_stock_news(24, 8)
         # 国内金价卡要展示买/卖价与日内高低：这些只在源原始报文里，取出后挂到 extra
         for p in s.get("prices") or []:
             if p.get("symbol") == "Au99.99" and p.get("raw_json"):
@@ -202,9 +226,19 @@ def make_handler(inst: Instance):
                     force = str((q.get("force") or ["0"])[0]).lower() in ("1", "true", "yes")
                     ov = stocks_overview(inst.data_dir)
                     ch = stocks_chart(inst.data_dir, period="6m")
-                    news = (inst.pipeline.state() or {}).get("news", [])
+                    news = inst.db.recent_stock_news(24, 8)
                     return _json(self, stocks_insight(inst.data_dir, ov, ch, news,
                                                        ai=inst.pipeline.ai, force=force))
+                if p == "/api/stocks/news":
+                    from engine.stocks import overview as stocks_overview
+                    force = str((q.get("force") or ["0"])[0]).lower() in ("1", "true", "yes")
+                    if force:
+                        r = inst.pipeline.stock_news.collect("manual")
+                    else:
+                        r = {"news": inst.db.recent_stock_news(24, 8), "stored": 0}
+                    return _json(self, {"ok": True, "news": r.get("news", []),
+                                        "stored": r.get("stored", 0), "note": r.get("note", ""),
+                                        "overview": stocks_overview(inst.data_dir)})
                 if p == "/api/gold_history":
                     from engine.goldhist import gold_history
                     return _json(self, gold_history((q.get("symbol") or ["domestic"])[0],
@@ -214,6 +248,11 @@ def make_handler(inst: Instance):
                     from engine.autostart import status as _as_status
                     d["autostart_status"] = _as_status()
                     return _json(self, d)
+                if p == "/api/sync/status":
+                    return _json(self, inst.sync.public_status())
+                if p == "/api/sync/discovered":
+                    return _json(self, {"ok": True,
+                                        "discovered": inst.sync.public_status().get("discovered", [])})
                 if p == "/api/daily":
                     return _json(self, self._daily_get((q.get("kind") or ["news"])[0], q))
                 if p == "/api/daily/progress":
@@ -250,6 +289,25 @@ def make_handler(inst: Instance):
                 if p == "/api/health":
                     return _json(self, {"ok": True, "app_kind": inst.app_kind,
                                         "instance_id": inst.cfg.instance_id, "time": iso_bj()})
+                if p == "/api/system/health":
+                    import shutil
+                    from engine.export import list_backups
+                    du = shutil.disk_usage(inst.data_dir)
+                    db_check = "unknown"
+                    try:
+                        with inst.db.conn() as c:
+                            db_check = str(c.execute("PRAGMA quick_check").fetchone()[0])
+                    except Exception as e:
+                        db_check = "%s: %s" % (type(e).__name__, str(e)[:120])
+                    backups = list_backups(inst).get("backups", [])
+                    return _json(self, {
+                        "ok": True,
+                        "disk_free_gb": round(du.free / (1024.0 ** 3), 1),
+                        "disk_total_gb": round(du.total / (1024.0 ** 3), 1),
+                        "db_check": db_check,
+                        "latest_backup": backups[0] if backups else None,
+                        "checked_at": iso_bj()
+                    })
                 self.send_error(404)
             except Exception as e:
                 _json(self, {"ok": False, "message": "%s: %s" % (type(e).__name__, e)}, 500)
@@ -262,13 +320,35 @@ def make_handler(inst: Instance):
                 return self._deny_token()
             try:
                 # 仅允许本机调用：给无控制台的 exe 提供干净退出入口；平台登录和多平台内容只在本机
-                if p in ("/api/shutdown", "/api/window") or p.startswith("/api/platforms/") or p.startswith("/api/multisite/"):
+                if p in ("/api/shutdown", "/api/window") or p.startswith("/api/platforms/") or p.startswith("/api/multisite/") or p.startswith("/api/sync/"):
                     if self.client_address[0] not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
                         return _json(self, {"ok": False, "message": "仅允许本机操作"}, 403)
                     origin = self.headers.get("Origin") or ""
                     if origin and not (origin.startswith("http://127.0.0.1:") or
                                        origin.startswith("http://localhost:")):
                         return _json(self, {"ok": False, "message": "来源不被允许"}, 403)
+                if p.startswith("/api/sync/"):
+                    if p == "/api/sync/settings":
+                        auto = bool(body.get("auto_sync"))
+                        dedupe = bool(body.get("mail_dedupe"))
+                        return _json(self, inst.sync.set_self_settings(auto, dedupe))
+                    if p == "/api/sync/pair/start":
+                        return _json(self, inst.sync.start_pair_code())
+                    if p == "/api/sync/pair":
+                        return _json(self, inst.sync.pair_with(
+                            str(body.get("host") or ""), body.get("port") or 45871,
+                            str(body.get("code") or "")))
+                    if p == "/api/sync/remove":
+                        return _json(self, inst.sync.remove_peer(str(body.get("id") or "")))
+                    if p == "/api/sync/now":
+                        return _json(self, inst.sync.sync_now())
+                    if p == "/api/sync/full":
+                        return _json(self, inst.sync.start_full_sync(str(body.get("peer_id") or "")))
+                    if p == "/api/sync/discover":
+                        inst.sync._broadcast()
+                        return _json(self, {"ok": True,
+                                            "discovered": inst.sync.public_status().get("discovered", [])})
+                    return _json(self, {"ok": False, "message": "未知同步操作"}, 404)
                 if p.startswith("/api/platforms/"):
                     from engine.platforms import (start_logout, clear_local, start_password_login,
                                                   start_sms_login, submit_login_code,
@@ -391,8 +471,34 @@ def make_handler(inst: Instance):
                     if r.get("ok"):
                         inst.db.audit("autostart", "开机自启动 → %s" % ("开启" if r.get("enabled") else "关闭"))
                     return _json(self, r)
+                if p == "/api/stocks/fetch":
+                    from engine.stocks import (overview as stocks_overview,
+                                               chart as stocks_chart,
+                                               insight as stocks_insight)
+                    action = str(body.get("action") or "all")
+                    if action not in ("refresh", "news", "insight", "all", "daily"):
+                        return _json(self, {"ok": False, "message": "未知动作"}, 400)
+                    result = {"ok": True, "action": action}
+                    if action in ("news", "all", "daily"):
+                        coll = inst.pipeline.stock_news.collect("manual")
+                        result["stock_news"] = {"stored": coll.get("stored", 0),
+                                                "total": coll.get("total", 0),
+                                                "note": coll.get("note", "")}
+                    ov = stocks_overview(inst.data_dir, force=action in ("refresh", "all"))
+                    ch = stocks_chart(inst.data_dir, period="6m", force=action in ("refresh", "all"))
+                    if action in ("insight", "all", "daily"):
+                        news = inst.db.recent_stock_news(24, 8)
+                        result["insight"] = stocks_insight(inst.data_dir, ov, ch, news,
+                                                           ai=inst.pipeline.ai, force=True)
+                    result["overview"] = ov
+                    if action == "daily":
+                        r = inst.daily.run_day("stock", trigger="manual", force=True,
+                                               send_mail=bool(body.get("send_mail")))
+                        result["daily"] = {"ok": r.get("ok"), "items": r.get("items"),
+                                           "path": r.get("path")}
+                    return _json(self, result)
                 if p == "/api/daily/run":
-                    kind = body.get("kind") if body.get("kind") in ("news", "brief", "mil") else "news"
+                    kind = body.get("kind") if body.get("kind") in ("news", "brief", "stock", "mil") else "news"
                     sm = body.get("send_mail")
                     return _json(self, inst.daily.run_day(kind, trigger="manual", force=bool(body.get("force")),
                                                           send_mail=None if sm is None else bool(sm)))
@@ -408,15 +514,17 @@ def make_handler(inst: Instance):
                         send_mail=None if sm is None else bool(sm),
                         period=body.get("period")))
                 if p == "/api/daily/digest":
-                    kind = body.get("kind") if body.get("kind") in ("news", "brief", "mil") else "news"
+                    kind = body.get("kind") if body.get("kind") in ("news", "brief", "stock", "mil") else "news"
                     sm = body.get("send_mail")
                     return _json(self, inst.daily.run_digest(kind, trigger="manual", force=bool(body.get("force")),
                                                              send_mail=None if sm is None else bool(sm),
                                                              period=body.get("period")))
                 if p == "/api/daily/preview":
+                    mode = str(body.get("mode") or "day")
+                    if mode not in ("day", "digest", "flash"):
+                        mode = "day"
                     return _json(self, inst.daily.mail_preview(
-                        mode="digest" if body.get("mode") == "digest" else "day",
-                        period=body.get("period")))
+                        mode=mode, period=body.get("period")))
                 if p == "/api/export/daily":
                     from engine.export import export_daily_range
                     return _json(self, export_daily_range(
@@ -455,14 +563,14 @@ def make_handler(inst: Instance):
                     from engine.export import open_path
                     return _json(self, open_path(inst, body.get("path") or ""))
                 if p == "/api/daily/open":
-                    kind = body.get("kind") if body.get("kind") in ("news", "brief", "mil") else "news"
+                    kind = body.get("kind") if body.get("kind") in ("news", "brief", "stock", "mil") else "news"
                     folder = inst.daily.doc_dir(kind)
                     if os.name != "nt":
                         return _json(self, {"ok": False, "message": "仅 Windows 支持打开文件夹"})
                     os.startfile(folder)  # noqa: S606 - 打开的是本端自己的文档目录
                     return _json(self, {"ok": True, "path": folder})
                 if p == "/api/daily/article/open":
-                    kind = body.get("kind") if body.get("kind") in ("news", "brief", "mil") else "news"
+                    kind = body.get("kind") if body.get("kind") in ("news", "brief", "stock", "mil") else "news"
                     day = str(body.get("day") or iso_bj()[:10])
                     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
                         return _json(self, {"ok": False, "message": "日期格式不对"})
@@ -512,8 +620,8 @@ def make_handler(inst: Instance):
                 _json(self, {"ok": False, "message": "%s: %s" % (type(e).__name__, e)}, 500)
 
         def _daily_get(self, kind: str, q: dict) -> dict:
-            """/api/daily?kind=news|brief|mil[&path=...]：状态；带 path 时读取一份文档正文。"""
-            if kind not in ("news", "brief", "mil"):
+            """/api/daily?kind=news|brief|stock|mil[&path=...]：状态；带 path 时读取一份文档正文。"""
+            if kind not in ("news", "brief", "stock", "mil"):
                 kind = "news"
             if q.get("path"):
                 return inst.daily.read_doc(kind, (q.get("path") or [""])[0])
@@ -522,7 +630,7 @@ def make_handler(inst: Instance):
         def _daily_docs(self, q: dict) -> dict:
             """每日文档/汇总查询：按月份或日期区间、关键词（摘要/标题/正文）过滤。"""
             kind = (q.get("kind") or ["news"])[0]
-            if kind not in ("news", "brief", "mil"):
+            if kind not in ("news", "brief", "stock", "mil"):
                 kind = "news"
             month = (q.get("month") or [""])[0].strip()
             start = (q.get("start") or [""])[0].strip()
@@ -543,11 +651,19 @@ def make_handler(inst: Instance):
                 "WHERE %s ORDER BY day DESC LIMIT 400" % where, tuple(args))
             title_days = set()
             if text:
-                trows = inst.db.rows(
-                    "SELECT DISTINCT day FROM daily_item WHERE kind=? AND day>=? AND day<=? "
-                    "AND (title LIKE ? OR summary LIKE ?) LIMIT 400",
-                    (kind, start or "0000-00-00", end or "9999-99-99",
-                     "%" + text + "%", "%" + text + "%"))
+                if kind == "stock":
+                    trows = inst.db.rows(
+                        "SELECT DISTINCT COALESCE(NULLIF(substr(published_at_bj,1,10),''), "
+                        "substr(fetched_at,1,10)) AS day FROM stock_news_item "
+                        "WHERE COALESCE(NULLIF(substr(published_at_bj,1,10),''), substr(fetched_at,1,10)) "
+                        "BETWEEN ? AND ? AND (title LIKE ? OR summary LIKE ?) LIMIT 400",
+                        (start or "0000-00-00", end or "9999-99-99", "%" + text + "%", "%" + text + "%"))
+                else:
+                    trows = inst.db.rows(
+                        "SELECT DISTINCT day FROM daily_item WHERE kind=? AND day>=? AND day<=? "
+                        "AND (title LIKE ? OR summary LIKE ?) LIMIT 400",
+                        (kind, start or "0000-00-00", end or "9999-99-99",
+                         "%" + text + "%", "%" + text + "%"))
                 title_days = {r["day"] for r in trows}
             root = os.path.abspath(inst.daily.doc_root())
             out = []
@@ -689,7 +805,7 @@ def stop_http():
 
 def serve(inst: Instance):
     global HTTPD
-    httpd = ThreadingHTTPServer((inst.host, inst.port), make_handler(inst))
+    httpd = LocalHTTPServer((inst.host, inst.port), make_handler(inst))
     httpd.daemon_threads = True
     HTTPD = httpd
     print("日常小助手 已启动: http://%s:%d  (instance=%s)"

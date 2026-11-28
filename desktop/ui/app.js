@@ -8,6 +8,7 @@
     catch (e) { return window.__GD_TOKEN__ || ''; }
   })();
   var S = null, C = null, reportCache = null, reportMode = 'html', setupChecked = false;
+  var syncState = null, syncTimer = null;
   var historyPreset = '6m', historyTouched = false;
   var CN = { bullish: '偏多', bearish: '偏空', neutral: '中性', unclear: '信号不明确' };
   var HIDIR = { bullish: '偏多倾向', bearish: '偏空倾向', neutral: '中性', unclear: '信号不明确' };
@@ -525,8 +526,13 @@
     if (e.key === 'Escape' && MS_OPEN) closeMultiSitePanel();
   });
   function go(page) {
+    if (page === 'home' || page === 'dashboard') page = 'cockpit';
     if (page === 'market' || page === 'strategy') page = 'overview';
+    /* 旧侧栏「资讯与 AI 研判」已并入每日黄金，旧路由/书签统一跳转过去 */
+    var toGold = false;
+    if (page === 'insight') { page = 'daily'; toGold = true; }
     if (MS_OPEN) closeMultiSitePanel();
+    document.body.classList.toggle('is-cockpit', page === 'cockpit');
     var pages = document.querySelectorAll('.page');
     for (var i = 0; i < pages.length; i++) pages[i].className = 'page' + (pages[i].id === 'page-' + page ? ' active' : '');
     var navs = document.querySelectorAll('.nav,.tab');
@@ -535,11 +541,12 @@
       navs[j].className = c + (navs[j].getAttribute('data-page') === page ? ' on' : '');
     }
     window.scrollTo(0, 0);
-    if (page === 'settings') { loadConfig(); loadPlatforms(); startPlatformPoll(); }
-    else stopPlatformPoll();
+    if (page === 'cockpit') loadCockpit(false);
+    if (page === 'settings') { loadConfig(); loadPlatforms(); startPlatformPoll(); startSyncPoll(); }
+    else { stopPlatformPoll(); stopSyncPoll(); }
     if (page === 'tasks') loadScheduler();
     if (page === 'history') loadHistoryRuns();
-    if (page === 'daily') loadDaily();
+    if (page === 'daily') { if (toGold) setDailyKind('brief'); else loadDaily(); }
     if (page === 'stocks') { loadStocks(); loadStockChart(); loadStockInsight(); startStockPoll(); }
     else stopStockPoll();
   }
@@ -605,8 +612,9 @@
       setSw('masterSw', S.push_master_switch);
       $('disclaimer').textContent = S.disclaimer || '';
       renderOverview(); renderInsight(); renderHolding(); renderStockNews();
+      if (CP.loaded) renderCockpit();
       if (ST.data || SI.data) renderStockTop();
-      $('inBudget').textContent = '本端今日 ' + S.usage.calls + ' 次调用 / ' +
+      if ($('inBudget')) $('inBudget').textContent = '本端今日 ' + S.usage.calls + ' 次调用 / ' +
         ((S.usage.prompt_tokens || 0) + (S.usage.completion_tokens || 0)) + ' tokens · 上限 ' +
         S.budget.max_calls_per_day + ' 次 / ' + S.budget.daily_token_budget + ' tokens';
       $('hiBudget').textContent = '本端今日 ' + S.usage.calls + ' 次 / ' + S.budget.max_calls_per_day + ' 次调用上限';
@@ -617,6 +625,491 @@
     }).catch(function () { $('statusChip').textContent = '连接失败'; });
   }
   window.loadState = loadState;
+
+  /* ---------------- 总览 · 软件驾驶舱 ---------------- */
+  var CP = { stocks: null, insight: null, sched: null, health: null, goldHist: null,
+             docs: {}, loaded: false, loading: null, lastLoad: 0, monthShift: 0 };
+
+  function cpGet(path) {
+    return api(path).then(function (r) {
+      return (r.data && r.data.ok !== false) ? r.data : null;
+    }).catch(function () { return null; });
+  }
+  function cpPad(n) { return ('0' + n).slice(-2); }
+  function cpDateStr(v) {
+    var m = String(v || '').match(/(\d{4})-(\d{2})-(\d{2})/);
+    return m ? m[0] : '';
+  }
+  function cpTime(v) {
+    var m = String(v || '').match(/(\d{2}):(\d{2})/);
+    return m ? m[1] + ':' + m[2] : '—';
+  }
+  function cpClip(s, n) {
+    s = String(s === undefined || s === null ? '' : s).replace(/\s+/g, ' ').trim();
+    return s.length > n ? s.slice(0, n - 1) + '…' : s;
+  }
+  function cpStripLead(s, lead) {
+    s = String(s === undefined || s === null ? '' : s).trim();
+    if (s.indexOf(lead) === 0) s = s.slice(lead.length).replace(/^[：:，,、 ]+/, '');
+    return s;
+  }
+  function cpNum(v, d) { var x = parseFloat(v); return isNaN(x) ? d : x; }
+  function cpAvg(arr) {
+    var sum = 0, n = 0;
+    for (var i = 0; i < arr.length; i++) { var x = parseFloat(arr[i]); if (!isNaN(x)) { sum += x; n++; } }
+    return n ? sum / n : 0;
+  }
+  function cpNowDate() {
+    var s = (S && (S.now || S.server_time)) || '';
+    var m = s.match(/(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+    if (m) return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+    return new Date();
+  }
+  function cpTodayStr() {
+    var d = cpNowDate();
+    return d.getFullYear() + '-' + cpPad(d.getMonth() + 1) + '-' + cpPad(d.getDate());
+  }
+  function cpWeekday() {
+    return ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][cpNowDate().getDay()];
+  }
+  function cpWeekend() { var d = cpNowDate().getDay(); return d === 0 || d === 6; }
+  function cpAgeHours(ts) {
+    if (!ts) return 9999;
+    var s = String(ts);
+    var m = s.match(/(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+    if (!m) return 9999;
+    var d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+    return (cpNowDate() - d) / 3600000;
+  }
+  function cpSign(v) { var x = cpNum(v, 0); return x > 0 ? 'up' : (x < 0 ? 'down' : 'flat'); }
+
+  function cpGoldPrice() {
+    var arr = latestPrices().filter(function (x) { return x.symbol === 'Au99.99'; });
+    return arr[0] || null;
+  }
+  function cpStockRegions() {
+    var gs = (CP.stocks && CP.stocks.groups) || [];
+    var out = [];
+    for (var i = 0; i < gs.length; i++) {
+      var items = gs[i].items || [];
+      out.push({ id: gs[i].id, name: gs[i].name, avg: cpAvg(items.map(function (x) { return x.change_pct; })) });
+    }
+    return out;
+  }
+  function cpStockItems() {
+    var gs = (CP.stocks && CP.stocks.groups) || [], out = [];
+    for (var i = 0; i < gs.length; i++) {
+      for (var j = 0; j < (gs[i].items || []).length; j++) out.push(gs[i].items[j]);
+    }
+    return out;
+  }
+  function cpGoldSignal() {
+    if (!S || !S.signals || !S.signals.length) return null;
+    var s = S.signals[0], j = s.signal_json;
+    try { if (typeof j === 'string') j = JSON.parse(j); } catch (e) { j = null; }
+    return { meta: s, data: j || {} };
+  }
+  function cpDocCount(kind, d) {
+    var c = {};
+    try { c = JSON.parse((d && d.counts_json) || '{}'); } catch (e) { c = {}; }
+    if (kind === 'news') return cpNum(c.content, 0) || (cpNum(c.cctv, 0) + cpNum(c.hot, 0));
+    if (kind === 'brief') return cpNum(c.brief, 0) || cpNum(c.content, 0);
+    if (kind === 'stock') return cpNum(c.stock, 0) || cpNum(c.content, 0);
+    if (kind === 'mil') return (cpNum(c.mil_domestic, 0) + cpNum(c.mil_world, 0)) || cpNum(c.content, 0);
+    return 0;
+  }
+  function cpDocLatest(kind) {
+    var d = CP.docs[kind];
+    if (!d || !d.docs || !d.docs.length) return null;
+    var today = cpTodayStr();
+    for (var i = 0; i < d.docs.length; i++) if (d.docs[i].day === today) return d.docs[i];
+    return d.docs[0];
+  }
+  function cpDocsTodayCount() {
+    var today = cpTodayStr(), n = 0;
+    var kinds = ['news', 'brief', 'stock', 'mil'];
+    for (var i = 0; i < kinds.length; i++) {
+      var d = CP.docs[kinds[i]], hit = false;
+      for (var j = 0; d && d.docs && j < d.docs.length; j++) if (d.docs[j].day === today) hit = true;
+      if (hit) n++;
+    }
+    return n;
+  }
+  function cpSchedList(d) {
+    d = d || {};
+    return (d.upcoming && d.upcoming.length) ? d.upcoming : (d.next || []);
+  }
+  function cpRecentFailures() {
+    var tasks = (S && S.tasks) || [], n = 0;
+    for (var i = 0; i < tasks.length; i++) if (tasks[i].status === 'error' || tasks[i].status === 'failed') n++;
+    return n;
+  }
+  function cpRecentSuccess() {
+    var tasks = (S && S.tasks) || [];
+    for (var i = 0; i < tasks.length; i++) if (tasks[i].status === 'ok' && tasks[i].finished_at) return fmtBj(tasks[i].finished_at);
+    return '—';
+  }
+
+  function loadCockpit(force) {
+    if (CP.loading) return CP.loading;
+    if (!force && CP.loaded && (Date.now() - CP.lastLoad) < 120000) { renderCockpit(); return Promise.resolve(); }
+    var q = force ? '?force=1' : '';
+    CP.loading = Promise.all([
+      cpGet('/api/stocks/overview' + q),
+      cpGet('/api/stocks/insight' + q),
+      cpGet('/api/scheduler/status'),
+      cpGet('/api/system/health'),
+      cpGet('/api/gold_history?symbol=domestic&period=1m'),
+      cpGet('/api/daily/docs?kind=news'),
+      cpGet('/api/daily/docs?kind=brief'),
+      cpGet('/api/daily/docs?kind=stock'),
+      cpGet('/api/daily/docs?kind=mil')
+    ]).then(function (r) {
+      if (r[0]) CP.stocks = r[0];
+      if (r[1]) CP.insight = r[1];
+      if (r[2]) CP.sched = r[2];
+      if (r[3]) CP.health = r[3];
+      if (r[4]) CP.goldHist = r[4];
+      if (r[5]) CP.docs.news = r[5];
+      if (r[6]) CP.docs.brief = r[6];
+      if (r[7]) CP.docs.stock = r[7];
+      if (r[8]) CP.docs.mil = r[8];
+      CP.loaded = true; CP.lastLoad = Date.now();
+      renderCockpit();
+    }).catch(function (e) {
+      if (window.console) console.warn('cockpit load failed', e);
+    }).then(function () { CP.loading = null; });
+    return CP.loading;
+  }
+  window.loadCockpit = loadCockpit;
+
+  function cpRenderStrip() {
+    var host = $('cpStrip'); if (!host) return;
+    var g = cpGoldPrice(), to = cpTime((g || {}).source_ts);
+    var news = (S && S.news && S.news[0]) || null;
+    var mail = (S && S.deliveries && S.deliveries[0]) || null;
+    var sched = CP.sched || {};
+    var next = cpSchedList(sched)[0];
+    var busy = !!(sched.busy || sched.daily_running);
+    var need = [];
+    need.push('<span><i class="dot ' + (g && g.quality_flag === 'ok' && !cpWeekend() ? 'ok' : 'warn') + '"></i>' +
+      (g ? ('黄金 ' + esc(to) + (g.quality_flag === 'ok' ? '' : ' · 缓存')) : '黄金 —') + '</span>');
+    need.push('<span><i class="dot ' + (CP.stocks && !CP.stocks.stale ? 'ok' : 'warn') + '"></i>股市 ' +
+      (CP.stocks ? esc(cpTime(CP.stocks.fetched_at)) : '—') + '</span>');
+    need.push('<span><i class="dot ' + (news && cpAgeHours(news.fetched_at) < 24 ? 'ok' : 'warn') + '"></i>新闻 ' +
+      (news ? esc(cpTime(news.fetched_at)) : '—') + '</span>');
+    need.push('<span><i class="dot ' + (mail && cpAgeHours(mail.sent_at) < 48 ? 'ok' : 'warn') + '"></i>邮件 ' +
+      (mail ? esc(cpTime(mail.sent_at)) : '—') + '</span>');
+    var right = '<span>下次任务</span><b>' + (next ? esc(next.time + ' ' + next.label) : '—') +
+      (next ? (' · ' + esc(fmtRemain(next.seconds))) : '') + '</b>' +
+      '<span class="tag ' + (busy ? 'blue' : 'line') + '">' + (busy ? '运行中' : '空闲') + '</span>';
+    host.innerHTML = need.join('') + '<span class="right">' + right + '</span>';
+    var as = $('cpAsOf'); if (as) as.textContent = '更新 ' + cpTime((S && (S.now || S.server_time)) || '');
+    var sub = $('cpSub'); if (sub) sub.textContent = '黄金、市场与日程 · ' + cpTodayStr() + ' ' + cpWeekday() + ' · 本端运行中';
+  }
+
+  function cpRenderCal() {
+    var host = $('cpCal'); if (!host) return;
+    var base = cpNowDate(); base.setDate(1); base.setMonth(base.getMonth() + CP.monthShift);
+    var y = base.getFullYear(), m = base.getMonth();
+    var title = $('cpCalTitle'); if (title) title.textContent = y + ' 年 ' + (m + 1) + ' 月';
+    var today = cpTodayStr();
+    var tag = $('cpCalToday'); if (tag) tag.textContent = '今天 ' + today.slice(5);
+
+    var docMap = {}, taskMap = {};
+    var kinds = ['news', 'brief', 'stock', 'mil'];
+    for (var i = 0; i < kinds.length; i++) {
+      var ds = (CP.docs[kinds[i]] && CP.docs[kinds[i]].docs) || [];
+      for (var j = 0; j < ds.length; j++) if (ds[j].day) docMap[ds[j].day] = 1;
+    }
+    var up = cpSchedList(CP.sched);
+    for (var k = 0; k < up.length; k++) if (up[k].date) taskMap[up[k].date] = 1;
+    var bk = (CP.health && CP.health.latest_backup) || null;
+    if (bk && bk.mtime) { var bd = cpDateStr(bk.mtime); if (bd) docMap[bd] = 1; }
+
+    var first = new Date(y, m, 1), offset = (first.getDay() + 6) % 7;
+    var days = new Date(y, m + 1, 0).getDate();
+    var prevDays = new Date(y, m, 0).getDate();
+    var cells = [], nodeCount = 0, nodeDays = {};
+    for (var n = 0; n < 42; n++) {
+      var dayNo = n - offset + 1, cy = y, cm = m, cur = true;
+      if (dayNo < 1) { cm = m - 1; cy = y; dayNo += prevDays; cur = false; }
+      else if (dayNo > days) { cm = m + 1; cy = y; dayNo -= days; cur = false; }
+      var dt = new Date(cy, cm, dayNo);
+      if (dt.getMonth() !== ((cm % 12 + 12) % 12)) dt = new Date(cy, cm, dayNo); // 防御性
+      var dateStr = dt.getFullYear() + '-' + cpPad(dt.getMonth() + 1) + '-' + cpPad(dt.getDate());
+      var has = cur && (docMap[dateStr] || taskMap[dateStr]);
+      var cls = 'cp-day';
+      if (!cur) cls += ' muted';
+      if (dt.getDay() === 0 || dt.getDay() === 6) cls += ' weekend';
+      if (cur && (has || dateStr === today)) cls += ' hot';
+      if (dateStr === today) cls += ' today';
+      if (has) { nodeCount++; nodeDays[dateStr] = 1; }
+      cells.push('<div class="' + cls + '"' + (cur && (has || dateStr === today) ? ' onclick="cpDayClick(\'' + dateStr + '\')"' : '') + '>' +
+        dayNo + (has ? '<i class="cd"></i>' : '') + '</div>');
+    }
+    var monthNodes = 0;
+    for (var dkey in nodeDays) if (dkey.indexOf(y + '-' + cpPad(m + 1)) === 0) monthNodes++;
+
+    var todayUp = [];
+    for (var u = 0; u < up.length; u++) if (up[u].date === today) todayUp.push(up[u]);
+    todayUp.sort(function (a, b) { return String(a.time || '').localeCompare(String(b.time || '')); });
+    var agenda = '<div class="ah"><b>今天 · ' + (todayUp.length ? (todayUp.length + ' 项') : '无安排') +
+      '</b><span>本月 ' + days + ' 天 · ' + monthNodes + ' 个节点</span></div>';
+    if (todayUp.length) {
+      for (var v = 0; v < todayUp.length && v < 3; v++) {
+        agenda += '<div class="ag"><i class="' + (v ? 'amber' : '') + '"></i><time>' + esc(todayUp[v].time || '—') +
+          '</time><span>' + esc(todayUp[v].label || todayUp[v].kind || '任务') + '</span></div>';
+      }
+    } else {
+      agenda += '<div class="emptyline">今天没有待执行任务；已生成文档 ' + cpDocsTodayCount() + '/4。</div>';
+    }
+    host.innerHTML = '<div class="cp-week"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>' +
+      '<div class="cp-days">' + cells.join('') + '</div><div class="cp-agenda">' + agenda + '</div>';
+  }
+
+  function cpShiftMonth(delta) {
+    CP.monthShift += delta;
+    cpRenderCal();
+  }
+  window.cpShiftMonth = cpShiftMonth;
+
+  function cpDayClick(day) {
+    if (day === cpTodayStr()) toast('今天 · 打开任务中心查看安排');
+    else toast(day + ' · 打开任务中心查看安排');
+    go('tasks');
+  }
+  window.cpDayClick = cpDayClick;
+
+  function cpSparkSvg(series) {
+    var vals = [];
+    for (var i = 0; i < series.length; i++) {
+      var c = cpNum(series[i].c, null);
+      if (c !== null) vals.push(c);
+    }
+    if (vals.length < 2) return '';
+    var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+    var span = hi - lo || 1, W = 400, H = 56, pad = 4;
+    var pts = [];
+    for (var j = 0; j < vals.length; j++) {
+      var x = j / (vals.length - 1) * W;
+      var y = H - pad - (vals[j] - lo) / span * (H - pad * 2);
+      pts.push(x.toFixed(1) + ',' + y.toFixed(1));
+    }
+    var poly = pts.join(' ');
+    return '<svg viewBox="0 0 400 56" preserveAspectRatio="none">' +
+      '<defs><linearGradient id="cpGoldGrad" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0" stop-color="#D7AE45" stop-opacity=".26"/><stop offset="1" stop-color="#D7AE45" stop-opacity="0"/>' +
+      '</linearGradient></defs>' +
+      '<polygon points="0,56 ' + poly + ' 400,56" fill="url(#cpGoldGrad)"/>' +
+      '<polyline points="' + poly + '" fill="none" stroke="#C79A2D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '</svg>';
+  }
+
+  function cpRenderGold() {
+    var host = $('cpGold'); if (!host) return;
+    var p = cpGoldPrice();
+    if (!p) {
+      host.innerHTML = '<div class="ch"><h3>国内黄金</h3><span class="sub">上金所 Au99.99</span></div>' +
+        '<div class="cp-empty">暂无 Au99.99 报价，请刷新或等待采集</div>';
+      return;
+    }
+    var ex = p.extra || {}, px = cpNum(p.price, 0), pc = cpNum(ex.prev_close, null);
+    var chg = pc ? (px - pc) / pc * 100 : cpNum(p.change_pct, 0);
+    var amt = pc ? (px - pc) : cpNum(p.change_pct, 0);
+    var qtip = p.quality_flag === 'ok' ? '实时' : (QFLAG[p.quality_flag] || '缓存');
+    if (cpWeekend() && p.quality_flag !== 'ok') qtip = '周末休市 · 缓存';
+    var hist = (CP.goldHist && CP.goldHist.series) || [];
+    var stats = (CP.goldHist && CP.goldHist.stats) || {};
+    var range = (stats.low !== undefined && stats.high !== undefined)
+      ? (fmt(stats.low, 2) + ' – ' + fmt(stats.high, 2)) : '—';
+    var spark = cpSparkSvg(hist);
+    host.innerHTML = '<div class="ghead"><div><div class="glabel">国内黄金 · 上金所 Au99.99</div>' +
+      '<div class="gprice">' + esc(fmt(px, 2)) + '<span>元 / 克</span></div></div>' +
+      '<span class="tag ' + (p.quality_flag === 'ok' ? 'line' : 'gold') + '">' + esc(qtip) + '</span></div>' +
+      '<div class="gdelta ' + cpSign(chg) + '"><b>' + (chg >= 0 ? '↑ +' : '↓ ') + esc(fmt(amt, 2)) + '</b><b>' +
+      esc(pct(chg)) + '</b><span class="tag line">较昨收</span></div>' +
+      '<div class="gmetrics"><div class="gm"><small>今日高</small><b>' + esc(fmt(ex.day_high, 2)) + '</b></div>' +
+      '<div class="gm"><small>今日低</small><b>' + esc(fmt(ex.day_low, 2)) + '</b></div>' +
+      '<div class="gm"><small>昨收</small><b>' + esc(fmt(pc, 2)) + '</b></div></div>' +
+      '<div class="gfoot"><span>报价 ' + esc(cpTime(p.source_ts)) + ' · ' + esc(String(p.source || '').indexOf('新浪') >= 0 ? '上金所 · 新浪' : '上金所') + '</span><span>1 月区间 ' + esc(range) + '</span></div>' +
+      (spark ? '<div class="gchart"><div class="lab"><span>近 1 月走势（沪金主力）</span><b>区间 ' + esc(pct(stats.chg_pct)) + '</b></div>' + spark + '</div>' : '');
+  }
+
+  function cpRenderStock() {
+    var host = $('cpStock'); if (!host) return;
+    if (!CP.stocks) {
+      host.innerHTML = '<div class="ch"><h3>全球股市温度</h3><span class="sub">14 个指数</span></div><div class="cp-empty">暂无股市行情，请刷新</div>';
+      return;
+    }
+    var items = cpStockItems();
+    var total = items.length, up = 0, down = 0, flat = 0, sum = 0;
+    for (var i = 0; i < items.length; i++) {
+      var c = cpNum(items[i].change_pct, 0); sum += c;
+      if (c > 0) up++; else if (c < 0) down++; else flat++;
+    }
+    var avg = total ? sum / total : 0;
+    var regs = cpStockRegions();
+    var ins = CP.insight || {};
+    var met = ins.metrics || {};
+    var rel = ins.relative_market || {};
+    var pref = (rel.preferred_markets || []).map(function (x) { return x.name; }).join('、') || '暂无';
+    var periodUp = cpNum(met.period_up, 0), periodDown = cpNum(met.period_down, 0);
+    var med = cpNum(met.period_median, null);
+    var basis = med === null ? '近 6 个月区域中位数暂无' : ('近 6 个月中位数 ' + pct(med) + ' · ' + periodUp + ' 涨 / ' + periodDown + ' 跌');
+    var tone = ins.available ? 'AI 基调' : '本地规则';
+    var desc = ins.available
+      ? ((ins.ai_view && ins.ai_view.tone) ? ('AI 基调：' + ins.ai_view.tone + '。' + cpClip((ins.long_term || {}).summary, 48)) : cpClip((ins.ai_view || {}).short && ins.ai_view.short.text, 70))
+      : ('本地规则：' + cpClip((ins.long_term || {}).summary, 58));
+    var best = items[0], worst = items[0];
+    for (var b = 1; b < items.length; b++) {
+      if (cpNum(items[b].change_pct, 0) > cpNum(best.change_pct, 0)) best = items[b];
+      if (cpNum(items[b].change_pct, 0) < cpNum(worst.change_pct, 0)) worst = items[b];
+    }
+    var regHtml = regs.map(function (r) {
+      return '<div class="reg"><small>' + esc(r.name) + '</small><b class="' + cpSign(r.avg) + '">' + esc(pct(r.avg)) + '</b></div>';
+    }).join('');
+    host.innerHTML = '<div class="ch"><h3>全球股市温度</h3><span class="sub">' + total + ' 个指数 · 最近报价</span></div>' +
+      '<div class="big ' + cpSign(avg) + '">' + esc(pct(avg)) + '<span>今日平均涨跌</span></div>' +
+      '<div class="sub2">' + up + ' 涨 / ' + down + ' 跌 / ' + flat + ' 平 · 红涨绿跌，↑ / ↓ 标注方向</div>' +
+      '<div class="regs">' + regHtml + '</div>' +
+      '<div class="note"><div class="t"><b>相对占优：' + esc(pref) + '</b><span class="tag ' + (ins.available ? 'up' : 'gold') + '">' + esc(ins.source || tone) + '</span></div>' +
+      '<p>' + esc(desc) + '</p></div>' +
+      '<div class="basis">' + esc(basis) + '</div>' +
+      '<div class="sft"><span>今日最强 <b class="' + cpSign(best.change_pct) + '">' + esc(best.name) + ' ' + esc(pct(best.change_pct)) + '</b></span>' +
+      '<span>最弱 <b>' + esc(worst.name) + ' ' + esc(pct(worst.change_pct)) + '</b></span><span style="color:var(--brand)">14 指数 ›</span></div>';
+  }
+
+  function cpJudgeBox(title, dir, tagCls, rows, time) {
+    return '<div class="jbox"><div class="jh"><b>' + esc(title) + '</b>' +
+      '<span class="tag ' + tagCls + '" style="margin-left:0">' + esc(dir) + '</span>' +
+      '<span class="jt">' + esc(time) + '</span></div>' +
+      rows.map(function (r) {
+        return '<div class="one"><span>' + esc(r[0]) + '</span><b title="' + esc(r[1]) + '">' + esc(cpClip(r[1], 32)) + '</b></div>';
+      }).join('') + '</div>';
+  }
+
+  function cpRenderJudge() {
+    var host = $('cpJudge'); if (!host) return;
+    var gs = cpGoldSignal(), gd = (gs && gs.data) || {};
+    var gi = CP.insight || {};
+    var goldDir = CN[(gd.outlook || {}).short && gd.outlook.short.direction || 'unclear'] || '—';
+    var stockDir = (gi.ai_view && gi.ai_view.tone) || '—';
+    var goldRows = [
+      ['短期', cpStripLead(((gd.outlook || {}).short || {}).view, '短期') || '暂无研判'],
+      ['中长期', cpStripLead(((gd.outlook || {}).long || {}).view, '中长期') || '暂无研判'],
+      ['风险', gd.counter_case || '暂无风险提示'],
+      ['观察', ((gd.watch_points || [])[0]) || '暂无观察点']
+    ];
+    var stockRows = [
+      ['短期', cpStripLead(((gi.ai_view || {}).short || {}).text, '短期') || '暂无研判'],
+      ['中长期', cpStripLead((gi.long_term || {}).summary, '中长期') || '暂无研判'],
+      ['风险', ((gi.ai_view || {}).risks || [])[0] || '暂无风险提示'],
+      ['观察', ((gi.ai_view || {}).watch || [])[0] || '暂无观察点']
+    ];
+    var gcls = goldDir.indexOf('偏多') >= 0 ? 'up' : (goldDir.indexOf('偏空') >= 0 ? 'down' : 'line');
+    var scls = String(stockDir).indexOf('强') >= 0 ? 'up' : (String(stockDir).indexOf('弱') >= 0 ? 'down' : 'line');
+    host.innerHTML = '<div class="jwrap">' +
+      cpJudgeBox('黄金', goldDir, gcls, goldRows, gs ? fmtShort(gs.meta.as_of_bj) : '—') +
+      cpJudgeBox('股市', stockDir, scls, stockRows, gi.generated_at ? fmtShort(gi.generated_at) : '—') +
+      '</div><div class="jfoot"><span>黄金 ' + (gs ? esc(fmtShort(gs.meta.as_of_bj)) : '—') +
+      ' · 股市 ' + (gi.generated_at ? esc(fmtShort(gi.generated_at)) : '—') +
+      (gi.available ? ' · AI' : ' · 本地规则') + '</span><span class="lk" onclick="cpOpenDaily(\'stock\')">查看完整研判 ›</span></div>';
+    var meta = $('cpJudgeMeta'); if (meta) meta.textContent = '短期 / 中长期 / 风险 / 观察点';
+  }
+
+  function cpRenderTasks() {
+    var host = $('cpTasks'); if (!host) return;
+    var d = CP.sched || {};
+    var busy = !!(d.busy || d.daily_running), cur = d.current_job || '';
+    var tag = $('cpTaskTag');
+    if (tag) { tag.className = 'tag ' + (busy ? 'blue' : 'down'); tag.textContent = busy ? '运行中' : '空闲'; }
+    var up = cpSchedList(d).filter(function (x) { return x.date === cpTodayStr(); });
+    up.sort(function (a, b) { return String(a.time || '').localeCompare(String(b.time || '')); });
+    var rows = up.slice(0, 3).map(function (x) {
+      return '<div class="trow"><time>' + esc(x.time || '—') + '</time><span class="nm">' + esc(x.label || x.kind) +
+        '</span><span class="lf">' + esc(fmtRemain(x.seconds)) + ' 后</span></div>';
+    }).join('');
+    if (!rows) rows = '<div class="cp-empty" style="padding:10px 0">今天没有待执行任务</div>';
+    var fail = cpRecentFailures();
+    host.innerHTML = '<div class="now"><b>' + (busy ? ('执行中 · ' + esc(cur || '任务')) : '当前无任务') +
+      '</b><small>' + (d.running ? '调度器运行中' : '调度器未运行') + '</small></div>' +
+      '<div class="tasklist">' + rows + '</div>' +
+      '<div class="tf"><span>24h 失败 ' + fail + ' 次 · 最近成功 ' + esc(cpTime(cpRecentSuccess())) +
+      '</span><span class="lk" onclick="go(\'tasks\')">任务中心 ›</span></div>';
+  }
+
+  function cpRenderHealth() {
+    var host = $('cpHealth'); if (!host) return;
+    var h = CP.health || {};
+    var g = cpGoldPrice(), st = CP.stocks || {}, news = (S && S.news && S.news[0]) || null, mail = (S && S.deliveries && S.deliveries[0]) || null;
+    var bad = 0, total = 4;
+    if (!g || g.quality_flag !== 'ok') bad++;
+    if (!st.ok || st.stale || st.cached) bad++;
+    if (!news || cpAgeHours(news.fetched_at) >= 24) bad++;
+    if (!mail || cpAgeHours(mail.sent_at) >= 48) bad++;
+    var src = (total - bad) + ' 正常' + (bad ? (' · ' + bad + ' 缓存') : '');
+    var db = h.db_check === 'ok' ? 'quick_check 正常' : (h.db_check ? cpClip(h.db_check, 20) : '未检查');
+    var bk = h.latest_backup ? cpTime(h.latest_backup.mtime) : '—';
+    var bd = h.latest_backup ? cpDateStr(h.latest_backup.mtime).slice(5) : '';
+    var free = h.disk_free_gb === undefined ? '—' : (h.disk_free_gb + ' GB');
+    var docsN = cpDocsTodayCount();
+    var fail = cpRecentFailures();
+    host.innerHTML =
+      '<div class="hrow"><span>数据源</span><b class="' + (bad ? 'warn' : 'ok') + '">' + esc(src) + '</b></div>' +
+      '<div class="hrow"><span>数据库</span><b class="' + (h.db_check === 'ok' ? 'ok' : 'warn') + '">' + esc(db) + '</b></div>' +
+      '<div class="hrow"><span>最近备份</span><b>' + esc(bd ? (bd + ' ' + bk) : bk) + '</b></div>' +
+      '<div class="hrow"><span>磁盘可用</span><b>' + esc(free) + '</b></div>' +
+      '<div class="hrow"><span>今日文档</span><b class="' + (docsN === 4 ? 'ok' : 'warn') + '">' + docsN + ' / 4 齐全</b></div>' +
+      '<div class="hrow"><span>最近失败</span><b class="' + (fail ? 'bad' : 'ok') + '">' + fail + ' 次 · ' + esc(cpTime(cpRecentSuccess())) + ' 成功</b></div>';
+    var tg = $('cpHealthTag'); if (tg) { tg.className = 'tag ' + (bad || fail || docsN < 4 ? 'gold' : 'down'); tg.textContent = (bad || fail || docsN < 4) ? '有提示' : '正常'; }
+    var fc = $('cpFootCheck'); if (fc) fc.textContent = (bad || fail || docsN < 4) ? '有提示' : '正常';
+  }
+
+  function cpRenderDocs() {
+    var host = $('cpDocs'); if (!host) return;
+    var defs = [
+      { kind: 'news', name: '每日新闻', unit: '条' },
+      { kind: 'brief', name: '每日黄金', unit: '条' },
+      { kind: 'stock', name: '每日股市', unit: '条' },
+      { kind: 'mil', name: '军事新闻', unit: '条' }
+    ];
+    var today = cpTodayStr(), generated = 0, latest = '';
+    var html = defs.map(function (x) {
+      var d = cpDocLatest(x.kind);
+      var isToday = !!(d && d.day === today);
+      if (isToday) generated++;
+      var c = d ? cpDocCount(x.kind, d) : 0;
+      var at = d && d.generated_at ? fmtBj(d.generated_at) : '';
+      if (at && at > latest) latest = at;
+      return '<div class="cp-doc' + (d ? '' : ' miss') + '" onclick="cpOpenDaily(\'' + x.kind + '\')">' +
+        '<div class="dh"><span>' + esc(x.name) + '</span><span class="tag ' + (isToday ? 'down' : (d ? 'line' : 'gold')) + '">' +
+        (isToday ? '已生成' : (d ? '最新' : '待生成')) + '</span></div>' +
+        '<div class="num">' + (d ? (c + '<small>' + x.unit + '</small>') : '暂无') + '</div>' +
+        '<div class="dm">' + (d ? (esc(at ? ('生成 ' + cpTime(at)) : '已生成') + (isToday ? '' : ' · ' + esc(d.day.slice(5)))) : '点此进入每日页生成') + '</div>' +
+        '<div class="dl">打开 Markdown ›</div></div>';
+    }).join('');
+    host.innerHTML = '<div class="dgrid">' + html + '</div>';
+    var meta = $('cpDocsMeta'); if (meta) meta.textContent = today.slice(5) + ' · 已生成 ' + generated + '/4' + (latest ? ' · 最近 ' + cpTime(latest) : '');
+  }
+
+  function renderCockpit() {
+    if (!$('cpGold')) return;
+    cpRenderStrip(); cpRenderCal(); cpRenderGold(); cpRenderStock(); cpRenderJudge(); cpRenderTasks(); cpRenderHealth(); cpRenderDocs();
+  }
+
+  function cpOpenDaily(kind) {
+    go('daily');
+    setDailyKind(kind);
+  }
+  window.cpOpenDaily = cpOpenDaily;
+  function cpOpenDigest() {
+    go('daily');
+    setDailyKind('news');
+    toast('已打开每日新闻；今日综合在历史文档与汇总中查看');
+  }
+  window.cpOpenDigest = cpOpenDigest;
+
 
   function latestPrices() {
     if (!S || !S.prices) return [];
@@ -841,15 +1334,56 @@
       '<div class="hint" style="margin-top:8px">走向预判与投资建议均为 AI 基于公开信息的条件化参考，不含买卖点位与仓位比例，不构成交易指令。</div>' +
       '</div>';
   }
-  function renderInsight() {
-    $('inNewsCount').textContent = (S.news || []).length + ' 条 · 最近 24 小时';
-    $('inNews').innerHTML = (S.news || []).length ? S.news.map(newsHtml).join('') : '<div class="empty">暂无要闻</div>';
-    $('inSignal').innerHTML = S.signal ? signalHtml(S.signal, false) : '<div class="empty">尚无研判结果</div>';
-    $('inReports').innerHTML = (S.reports || []).length ? S.reports.map(function (r) {
+  var REPORT_PAGE_SIZE = 6, GOLD_REPORT_PAGE = 1, STOCK_REPORT_PAGE = 1;
+  function isGoldReport(r) {
+    var t = String((r && r.report_type) || '');
+    if (t === 'flash' || t === 'daily_brief' || t === 'digest_brief') return true;
+    // 旧版「每日总结 / 时段研判」由黄金模块生成时，主题里带黄金或积存字样
+    if (t === 'daily_summary' || t === 'history_analysis') {
+      return /黄金|积存/.test(String((r && r.subject) || ''));
+    }
+    return false;
+  }
+  function reportRows(kind) {
+    var all = (S && S.reports) || [];
+    if (kind === 'stock') return all.filter(function (r) { return String(r.report_type || '') === 'daily_stock'; });
+    if (kind === 'gold') return all.filter(isGoldReport);
+    return all;
+  }
+  function renderReportPager(kind) {
+    var rows = reportRows(kind);
+    var page = kind === 'gold' ? GOLD_REPORT_PAGE : STOCK_REPORT_PAGE;
+    var pages = Math.max(1, Math.ceil(rows.length / REPORT_PAGE_SIZE));
+    if (page > pages) page = pages;
+    if (page < 1) page = 1;
+    if (kind === 'gold') GOLD_REPORT_PAGE = page; else STOCK_REPORT_PAGE = page;
+    var start = (page - 1) * REPORT_PAGE_SIZE;
+    var pageRows = rows.slice(start, start + REPORT_PAGE_SIZE);
+    var html = pageRows.length ? pageRows.map(function (r) {
       return '<div class="row"><div><div class="t">' + esc(r.subject) + '</div><div class="d">' +
         esc(r.generated_at) + ' ｜ ' + esc(r.report_type) + '</div></div><div class="r">' +
         '<button class="btn sm" onclick="openReport(' + r.id + ')">预览</button></div></div>';
-    }).join('') : '<div class="empty">尚无报告，点「生成日报并发信」或等待定时推送</div>';
+    }).join('') : '<div class="empty">尚无报告，点上方「生成日报并发信」或等待定时推送</div>';
+    var box = $(kind === 'gold' ? 'dlGoldReports' : 'dlStockReports');
+    var pager = $(kind === 'gold' ? 'dlGoldReportPager' : 'dlStockReportPager');
+    var info = $(kind === 'gold' ? 'dlGoldReportPageInfo' : 'dlStockReportPageInfo');
+    if (box) box.innerHTML = html;
+    if (pager) pager.style.display = pages > 1 ? 'flex' : 'none';
+    if (info) info.textContent = pages > 1 ? ('第 ' + page + ' / ' + pages + ' 页') : '';
+  }
+  function reportPage(kind, delta) {
+    if (kind === 'gold') GOLD_REPORT_PAGE += (delta || 0); else STOCK_REPORT_PAGE += (delta || 0);
+    renderReportPager(kind);
+  }
+  window.reportPage = reportPage;
+  function renderInsight() {
+    if ($('inNewsCount')) $('inNewsCount').textContent = (S.news || []).length + ' 条 · 最近 24 小时';
+    if ($('inNews')) $('inNews').innerHTML = (S.news || []).length ? S.news.map(newsHtml).join('') : '<div class="empty">暂无要闻</div>';
+    var sigHtml = S.signal ? signalHtml(S.signal, false) : '<div class="empty">尚无研判结果</div>';
+    if ($('inSignal')) $('inSignal').innerHTML = sigHtml;
+    if ($('dlGoldSignal')) $('dlGoldSignal').innerHTML = sigHtml;
+    renderReportPager('gold');
+    renderReportPager('stock');
   }
   function renderHolding() {
     var h = S.holdings;
@@ -1051,10 +1585,11 @@
   }
 
   function renderStockNews() {
-    var n = ((S && S.news) || []).length;
+    var list = (S && S.stock_news) || [];
+    var n = list.length;
     $('stNewsCount').textContent = n ? (n + ' 条 · 最近 24 小时') : '—';
-    $('stNews').innerHTML = n ? S.news.slice(0, 8).map(newsHtml).join('') :
-      '<div class="empty">暂无要闻（新闻源可能不可用）</div>';
+    $('stNews').innerHTML = n ? list.slice(0, 8).map(newsHtml).join('') :
+      '<div class="empty">暂无股市资讯（可点上方「获取资讯」或到「每日股市」采集）</div>';
   }
 
   function renderStocks() {
@@ -1240,12 +1775,12 @@
   }
 
   /* ---------- 长期建议 + AI 研判 ---------- */
-  function loadStockInsight(force) {
+  function loadStockInsight(force, anyPage) {
     if (SI.loading) return;
-    if (!document.querySelector('#page-stocks.active')) return;
+    if (!anyPage && !document.querySelector('#page-stocks.active')) return;
     if (!force && SI.data) { renderStockTop(); renderStockInsight(); return; }
     SI.loading = true;
-    $('stSignal').innerHTML = '<div class="empty">正在结合区间走势与新闻生成研判…</div>';
+    if ($('stSignal')) $('stSignal').innerHTML = '<div class="empty">正在结合区间走势与新闻生成研判…</div>';
     api('/api/stocks/insight' + (force ? '?force=1' : ''), 'GET').then(function (r) {
       SI.loading = false;
       var d = r.data || {};
@@ -1263,18 +1798,29 @@
   }
   window.loadStockInsight = loadStockInsight;
 
+  function renderStockReports() { renderReportPager('stock'); }
   function renderStockInsight() {
+    renderStockReports();
     var d = SI.data;
-    $('stSigTime').textContent = d && d.generated_at ? (fmtTs(d.generated_at).slice(5, 16) + ' · ' + (d.source || '—')) : '—';
+    if ($('stSigTime')) $('stSigTime').textContent = d && d.generated_at ? (fmtTs(d.generated_at).slice(5, 16) + ' · ' + (d.source || '—')) : '—';
     if (!d) {
-      $('stSignal').innerHTML = '<div class="empty">' + esc(SI.err || '正在生成全球股市研判…') + '</div>';
+      var empty = '<div class="empty">' + esc(SI.err || '正在生成全球股市研判…') + '</div>';
+      if ($('stSignal')) $('stSignal').innerHTML = empty;
+      if ($('dlStockSignal')) $('dlStockSignal').innerHTML = empty;
       return;
     }
-    var av = d.ai_view || {}, lt = d.long_term || {};
+    var av = d.ai_view || {}, lt = d.long_term || {}, rm = d.relative_market || {};
     var dir = av.direction || lt.direction || 'unclear';
     var tone = av.tone || lt.stance || ST_DIR[dir] || '中性';
     var short = av.short || {}, mid = av.mid || {};
-    $('stSignal').innerHTML =
+    var prefer = (rm.preferred_markets || []).map(function (x) {
+      return esc(x.name || '') + (x.median_pct === null || x.median_pct === undefined ? '' : ' ' + esc(pct(x.median_pct)));
+    }).join('、') || '—';
+    var html =
+      '<div class="st-ai-block" style="margin-bottom:8px"><div class="lb">相对占优市场</div><div class="tx">' +
+      '<span class="tag line">' + esc(rm.relative_view || '中性') + '</span> ' + prefer +
+      (rm.basis ? '<div style="font-size:11px;color:var(--ink3);margin-top:4px">' + esc(rm.basis) + '</div>' : '') +
+      '</div></div>' +
       '<div class="st-ai-block" style="margin-bottom:8px"><div class="lb">综合基调</div><div class="tx">' +
       '<span class="tag ' + (dir === 'bullish' ? 'up' : (dir === 'bearish' ? 'down' : 'line')) + '">' + esc(ST_DIR[dir] || '不明确') + '</span> ' +
       '<span style="font-size:11px;color:var(--ink3);margin-left:4px">' + esc(tone) + '</span></div></div>' +
@@ -1288,6 +1834,8 @@
       (av.watch || []).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div>' +
       '<div class="st-ai-note">' + esc(av.reason || (d.available ? 'DeepSeek 基于输入数据生成。' : 'AI 暂不可用，已展示本地规则研判。')) +
       '<br>仅供信息参考，不构成投资建议；不使用具体点位或仓位比例。</div>';
+    if ($('stSignal')) $('stSignal').innerHTML = html;
+    if ($('dlStockSignal')) $('dlStockSignal').innerHTML = html;
   }
 
   function refreshStocksAll() {
@@ -1297,6 +1845,30 @@
     loadStockInsight(true);
   }
   window.refreshStocksAll = refreshStocksAll;
+
+  function stockFetch(action, sendMail) {
+    var st1 = $('stFetchSt'), st2 = $('dlStockFetchSt');
+    function status(t) { if (st1) st1.textContent = t; if (st2) st2.textContent = t; }
+    status('正在处理…');
+    var label = { refresh: '刷新报价', news: '获取股市资讯', insight: '重新研判',
+                  all: '一键获取并研判', daily: '生成每日股市' }[action] || action;
+    toast(label + ' 进行中，约需 10–60 秒');
+    api('/api/stocks/fetch', 'POST', { action: action, send_mail: !!sendMail }).then(function (r) {
+      var d = r.data || {};
+      if (!ok(r)) { status('失败：' + (d.message || '未知错误')); toast('失败：' + (d.message || '未知错误')); return; }
+      var bits = [];
+      if (d.stock_news) bits.push('资讯入库 ' + (d.stock_news.stored || 0) + ' 条');
+      if (d.insight) bits.push('研判' + (d.insight.available ? '完成' : '回退本地规则'));
+      if (d.daily) bits.push('文档' + (d.daily.ok ? '已生成' : '生成失败') + (d.daily.items !== undefined ? '（' + d.daily.items + ' 条）' : ''));
+      status(bits.join(' · ') || '完成');
+      toast(label + '完成' + (bits.length ? '：' + bits.join('，') : ''));
+      loadStocks(action !== 'news'); loadStockChart(action === 'refresh' || action === 'all');
+      loadStockInsight(action === 'insight' || action === 'all');
+      loadState();
+      if (DK === 'stock') loadDaily();
+    }).catch(function (e) { status('失败：' + e); toast('请求失败：' + e); });
+  }
+  window.stockFetch = stockFetch;
 
   function startStockPoll() {
     if (ST.timer) return;
@@ -1334,8 +1906,11 @@
         ' 项 / 新闻 ' + ((d.news && d.news.news) || []).length + ' 条' + extra);
       var st = action + ' · ' + fmtBj(d.finished_at) + ' · ' +
         ((d.ai && d.ai.available) ? 'AI 研判完成' : 'AI 研判未启用/不可用');
-      $('ovFetchSt').textContent = st; $('inFetchSt').textContent = st;
+      if ($('ovFetchSt')) $('ovFetchSt').textContent = st;
+      if ($('inFetchSt')) $('inFetchSt').textContent = st;
+      if ($('dlGoldFetchSt')) $('dlGoldFetchSt').textContent = st;
       loadState();
+      if (DK === 'brief') loadDaily();
     }).catch(function (e) { toast('请求失败：' + e); });
   }
   window.quickFetch = quickFetch;
@@ -1590,18 +2165,18 @@
       $('asPath').textContent = as.command || (as.frozen ? '当前为打包版，可直接开启' : '当前为源码运行，将注册 pythonw + run.py');
       $('asTip').textContent = as.message || '开关只写入 / 删除当前 Windows 用户的启动项（注册表 Run，不需要管理员权限），随时可以在这里关掉。';
       // 每日内容：一套时间与汇总周期（daily_all），三个模块只保留采集范围
-      loadDailyAll(C.daily_all || {}, C.daily || {}, C.brief || {}, C.mil || {});
+      try {
+        loadDailyAll(C.daily_all || {}, C.daily || {}, C.brief || {}, C.stock || {}, C.mil || {});
+      } catch (e) {
+        // 单个区块回填失败不能阻断后面的文档目录、存储与提醒规则回填
+        console.warn('每日内容设置回填失败', e);
+      }
       $('f_doc_dir').value = C.doc_dir || '';
       var st = C.storage || {};
       $('f_keep_body_days').value = st.keep_body_days === undefined ? 365 : st.keep_body_days;
       $('f_keep_cache_days').value = st.keep_cache_days === undefined ? 180 : st.keep_cache_days;
       $('f_backup_keep').value = st.backup_keep === undefined ? 10 : st.backup_keep;
-      var al = C.alerts || {};
-      setSw('f_al_enabled', al.enabled !== false);
-      setSw('f_al_mail', al.send_mail !== false);
-      $('f_al_cooldown').value = al.cooldown_hours === undefined ? 12 : al.cooldown_hours;
-      $('f_al_max_age').value = al.max_age_minutes === undefined ? 15 : al.max_age_minutes;
-      renderAlerts(al.rules || []);
+      loadSyncStatus();
       // 首次配置向导：只在第一次打开、且 SMTP 还没配好时自动弹一次
       if (!setupChecked) {
         setupChecked = true;
@@ -1949,9 +2524,9 @@
     probe();
   }
 
-  /* ---------------- 每日新闻 / 每日资讯 ---------------- */
+  /* ---------------- 每日新闻 / 每日黄金 / 每日股市 / 每日军事新闻 ---------------- */
   var DK = 'news', DL = null, DLSRC = 'all', DLPATHS = [];
-  var DLK = { news: '每日新闻', brief: '每日资讯', mil: '每日军事新闻' };
+  var DLK = { news: '每日新闻', brief: '每日黄金', stock: '每日股市', mil: '每日军事新闻' };
   var PERIOD_CN = { '1d': '每天', '1w': '每周', '1m': '每月', '6m': '每半年', '1y': '每年', 'custom': '自定义' };
   var PERIOD_ORDER = ['1d', '1w', '1m', '6m', '1y', 'custom'];
   /* 汇总周期是多选：设置页是一组同名复选框，配置里是列表 digest_periods（旧配置的单值 digest_period 兼容读取） */
@@ -1984,7 +2559,7 @@
                   'mil_reuters', 'mil_ap',
                   'weibo', 'baidu', 'douyin', 'bilibili', 'zhihu'];
 
-  function loadDailyAll(plan, daily, brief, mil) {
+  function loadDailyAll(plan, daily, brief, stock, mil) {
     /* 统一设置：时间 / AI / 合并邮件 / 汇总周期 / 汇总时间 */
     setSw('f_da_enabled', plan.enabled !== false);
     $('f_da_time').value = plan.time || '20:30';
@@ -2002,6 +2577,7 @@
     ['weibo', 'baidu', 'douyin', 'bilibili', 'zhihu'].forEach(function (k) {
       $('f_dn_hs_' + k).checked = hs[k] !== false; });
     $('f_bf_max').value = brief.max_items || 40;
+    $('f_st_max').value = stock.max_items || 40;
     $('f_mn_max').value = mil.max_items || 60;
   }
   window.loadDailyAll = loadDailyAll;
@@ -2016,7 +2592,7 @@
                 digest_send_mail: isOn('f_da_dmail') };
     var config = {
       daily_all: all,
-      /* 三个模块不再单独发信：邮件统一由 daily_all 合并发送 */
+      /* 四个模块不再单独发信：邮件统一由 daily_all 合并发送 */
       daily: { cctv_enabled: isOn('f_dn_cctv'), cctv_max_items: parseInt($('f_dn_cctv_max').value, 10) || 20,
                hot_enabled: isOn('f_dn_hot'), hot_max_items: parseInt($('f_dn_hot_max').value, 10) || 10,
                hot_sources: { weibo: $('f_dn_hs_weibo').checked, baidu: $('f_dn_hs_baidu').checked,
@@ -2024,6 +2600,7 @@
                               zhihu: $('f_dn_hs_zhihu').checked },
                send_mail: false, digest_send_mail: false },
       brief: { max_items: parseInt($('f_bf_max').value, 10) || 40, send_mail: false, digest_send_mail: false },
+      stock: { max_items: parseInt($('f_st_max').value, 10) || 40, send_mail: false, digest_send_mail: false },
       mil: { max_items: parseInt($('f_mn_max').value, 10) || 60, send_mail: false, digest_send_mail: false },
       doc_dir: $('f_doc_dir').value.trim()
     };
@@ -2040,7 +2617,7 @@
     var box = $('daProgress'); if (!box) return;
     if (!p || !p.running) { if (!p || !p.text) { box.style.display = 'none'; return; } }
     box.style.display = 'block';
-    var total = p.total || 4, step = p.step || 0;
+    var total = p.total || 5, step = p.step || 0;
     var pct = total ? Math.round(step * 100 / total) : 0;
     box.innerHTML = '<b>' + esc(p.text || '进行中') + '</b>' +
       '<div class="bar" style="height:6px;background:#EEF1F6;border-radius:4px;margin:6px 0;overflow:hidden">' +
@@ -2064,9 +2641,9 @@
   }
   function runDailyAll() {
     var sm = isOn('f_da_mail');
-    if (!confirm('将依次采集新闻、资讯、军事三份内容（约 1–3 分钟），' +
+    if (!confirm('将依次采集新闻、黄金、股市、军事四份内容（约 1–3 分钟），' +
                  (sm ? '完成后 AI 合成一封邮件发出' : '不发邮件，仍会生成本地合并文档') + '。继续？')) return;
-    toast('开始生成三份每日内容…');
+    toast('开始生成四份每日内容…');
     startDaProgress();
     api('/api/daily/run_all', 'POST', { send_mail: sm }).then(function (r) {
       var d = r.data || {};
@@ -2076,14 +2653,14 @@
         notifyDesktop('每日内容生成失败', d.message || '未知错误');
         return;
       }
-      var part = ['新闻', '资讯', '军事'].filter(function (k) {
+      var part = ['news', 'brief', 'stock', 'mil'].filter(function (k) {
         return (d.results || {})[k] && d.results[k].ok;
       }).length;
       var mail = (d.combined || {}).delivery || d.delivery || {};
-      var msg = '完成：' + part + '/3 份文档已生成' +
+      var msg = '完成：' + part + '/4 份文档已生成' +
         (d.combined ? ('；合并邮件' + (mail.ok ? '已发送' : ('未发送：' + (mail.message || '未开启')))) : '');
       toast(msg);
-      notifyDesktop('每日内容已生成', part + '/3 份文档' + (mail.ok ? '，合并邮件已发送' : ''));
+      notifyDesktop('每日内容已生成', part + '/4 份文档' + (mail.ok ? '，合并邮件已发送' : ''));
       loadState(); loadDaily(); loadConfig(); loadScheduler();
     }).catch(function (e) { stopDaProgress(); toast('请求失败：' + e); notifyDesktop('每日内容生成失败', String(e)); });
   }
@@ -2126,19 +2703,31 @@
     return out.join('\n');
   }
   function setDailyKind(k) {
-    DK = (k === 'brief' || k === 'mil') ? k : 'news'; DLSRC = 'all';
+    DK = (k === 'brief' || k === 'stock' || k === 'mil') ? k : 'news'; DLSRC = 'all';
     var t = document.querySelectorAll('#dlKind .ktab');
     for (var i = 0; i < t.length; i++) t[i].className = 'ktab' + (t[i].getAttribute('data-kind') === DK ? ' on' : '');
     var subs = {
       news: '央视新闻 + 互联网热搜 → AI 总结 → 每日本地文档 → 周期汇总发送到邮箱',
-      brief: '「资讯与 AI 研判」页当日要闻 + 当日研判 → 每日本地文档 → 周期汇总发送到邮箱',
+      brief: '每日黄金页当日财经要闻 + 当日研判 → 每日本地文档 → 周期汇总发送到邮箱',
+      stock: 'A 股 / 港股 / 美股 / 日经 / 欧洲股市资讯 + 当日股市研判 → 每日本地文档 → 周期汇总发送到邮箱',
       mil: '中国军网 / 人民网军事（国内）+ 央视国际军事（国际）→ AI 总结（含与黄金积存买卖的关系）→ 每日本地文档 → 周期汇总发送到邮箱'
     };
     $('dlSub').textContent = subs[DK];
     $('dlRunBtn').textContent = DK === 'news' ? '立即采集并 AI 总结'
-      : (DK === 'mil' ? '立即采集军事要闻并 AI 总结' : '立即获取资讯并 AI 总结');
+      : (DK === 'mil' ? '立即采集军事要闻并 AI 总结'
+        : (DK === 'stock' ? '立即采集股市资讯并 AI 总结' : '立即获取资讯并 AI 总结'));
     $('dlListTitle').textContent = DK === 'news' ? '今日新闻列表'
-      : (DK === 'mil' ? '今日军事新闻列表' : '今日资讯列表（来自「资讯与 AI 研判」）');
+      : (DK === 'mil' ? '今日军事新闻列表'
+        : (DK === 'stock' ? '今日股市资讯列表' : '今日要闻列表（每日黄金）'));
+    var gb = $('dlGoldBar'), sb = $('dlStockBar');
+    if (gb) gb.style.display = DK === 'brief' ? '' : 'none';
+    if (sb) sb.style.display = DK === 'stock' ? '' : 'none';
+    var gc = $('dlGoldSignalCard'), gr = $('dlGoldReportsCard'), sc = $('dlStockSignalCard'), sr = $('dlStockReportsCard');
+    if (gc) gc.style.display = DK === 'brief' ? '' : 'none';
+    if (gr) gr.style.display = DK === 'brief' ? '' : 'none';
+    if (sc) sc.style.display = DK === 'stock' ? '' : 'none';
+    if (sr) sr.style.display = DK === 'stock' ? '' : 'none';
+    if (DK === 'stock' && !SI.data) loadStockInsight(false, true);
     DL = null;
     $('dlAi').innerHTML = '<div class="empty">加载中…</div>';
     $('dlList').innerHTML = ''; $('dlSrcTabs').innerHTML = ''; $('dlDocs').innerHTML = '<div class="empty">加载中…</div>';
@@ -2168,10 +2757,12 @@
       $('dlAiTime').textContent = '生成于 ' + fmtTs(doc.generated_at);
       $('dlAiNote').textContent = DK === 'mil'
         ? '由 DeepSeek 归纳当日军事要闻，并单列「地缘风险与黄金」与「对黄金积存买卖的参考」；只给条件化提示，不构成投资建议。'
-        : '由 DeepSeek 根据当日清单归纳，仅陈述事实，不构成投资建议。';
+        : (DK === 'stock'
+          ? '由 DeepSeek 归纳当日股市资讯，并转述相对占优市场结论；只陈述市场事实，不给个股、ETF、点位或仓位。'
+          : '由 DeepSeek 根据当日清单归纳，仅陈述事实，不构成投资建议。');
     } else {
       $('dlAi').innerHTML = '<div class="empty">' + (doc && doc.ai_reason && !doc.summary_md ? '今日未生成 AI 总结：' + esc(doc.ai_reason)
-        : (cfg.enabled === false ? '每日' + (DK === 'news' ? '新闻' : '资讯') + '已在设置中关闭' : '今日尚未生成，可点右上角按钮立即生成')) + '</div>';
+        : (cfg.enabled === false ? '每日' + (DK === 'news' ? '新闻' : (DK === 'stock' ? '股市' : '黄金')) + '已在设置中关闭' : '今日尚未生成，可点右上角按钮立即生成')) + '</div>';
       $('dlAiTime').textContent = doc ? fmtTs(doc.generated_at) : '—';
       $('dlAiNote').textContent = '';
     }
@@ -2181,6 +2772,9 @@
          ['热搜平台', c.hot_sources ? c.hot_sources.length : '—', '个'], ['文档', doc ? '已生成' : '未生成', '']]
       : DK === 'mil'
       ? [['国内军事', c.mil_domestic === undefined ? '—' : c.mil_domestic, '条'], ['国际军事', c.mil_world === undefined ? '—' : c.mil_world, '条'],
+         ['文档', doc ? '已生成' : '未生成', ''], ['AI 总结', doc ? (doc.ai_available ? '已生成' : '未生成') : '—', '']]
+      : DK === 'stock'
+      ? [['股市资讯', c.stock === undefined ? '—' : c.stock, '条'], ['相对占优', c.preferred && c.preferred.length ? c.preferred[0].name : '暂无', ''],
          ['文档', doc ? '已生成' : '未生成', ''], ['AI 总结', doc ? (doc.ai_available ? '已生成' : '未生成') : '—', '']]
       : [['当日要闻', c.brief === undefined ? '—' : c.brief, '条'], ['当日 AI 研判', c.signal ? '已纳入' : '暂无', ''],
          ['文档', doc ? '已生成' : '未生成', ''], ['AI 总结', doc ? (doc.ai_available ? '已生成' : '未生成') : '—', '']];
@@ -2206,7 +2800,8 @@
       DLPATHS.push(x.path); var i = DLPATHS.length - 1, xc = x.counts || {};
       return '<div class="dc" onclick="viewDoc(' + i + ')" title="' + esc(x.path) + '"><b>' + esc(x.day) + '</b><small>' +
         (x.ai_available ? 'AI 总结' : '无 AI 总结') + ' · ' + (DK === 'news' ? (xc.cctv || 0) + '+' + (xc.hot || 0) + ' 条'
-          : (DK === 'mil' ? (xc.mil_domestic || 0) + '+' + (xc.mil_world || 0) + ' 条' : (xc.brief || 0) + ' 条')) +
+          : (DK === 'mil' ? (xc.mil_domestic || 0) + '+' + (xc.mil_world || 0) + ' 条'
+            : (DK === 'stock' ? (xc.stock || 0) + ' 条' : (xc.brief || 0) + ' 条'))) +
         (xc.content ? ' · 正文 ' + xc.content + ' 篇' : '') + '</small></div>';
     }).join('');
     var dgs = gs.slice(0, 12).map(function (g) {
@@ -2233,13 +2828,20 @@
         : (it.url ? '<a href="' + esc(it.url) + '" target="_blank" rel="noopener">' + esc(it.title) + '</a>' : esc(it.title));
       var mark = (key && it.has_content) ? '<span class="meta"> · 本机正文</span>'
         : (key && it.art_status === 'skip' ? '<span class="meta"> · 热搜词条无正文</span>' : '');
+      var meta = it.source ? '<span class="meta"> · ' + esc(it.source) + '</span>' : '';
+      if (DK === 'stock' && it.market) {
+        var mk = { cn: 'A 股', hk: '港股', us: '美股', jp: '日经', eu: '欧洲', global: '全球' }[it.market] || it.market;
+        meta += '<span class="meta"> · ' + esc(mk) + '</span>';
+      }
       return '<li>' + title +
-        (pub ? '<span class="meta"> · ' + pub + '</span>' : '') + (DK === 'brief' ? '<span class="meta"> · ' + esc(it.source || '—') + '</span>' : '') + mark + hv +
+        (pub ? '<span class="meta"> · ' + pub + '</span>' : '') + (DK === 'brief' || DK === 'stock' ? meta : '') + mark + hv +
         (it.summary ? '<div class="sum">' + esc(it.summary) + '</div>' : '') + '</li>';
     };
-    if (DK === 'brief') {
+    if (DK === 'brief' || DK === 'stock') {
       html = items.length ? '<ol class="nlist">' + items.map(one).join('') + '</ol>'
-        : '<div class="empty">今日暂无已采集的财经要闻，可到「资讯与 AI 研判」页点「立即获取资讯」，或点右上角按钮</div>';
+        : '<div class="empty">' + (DK === 'stock'
+          ? '今日暂无股市资讯，可点上方「立即获取资讯」或右上角按钮采集'
+          : '今日暂无已采集的财经要闻，可点上方「立即获取资讯」或右上角按钮') + '</div>';
       $('dlSrcTabs').innerHTML = '';
     } else {
       $('dlSrcTabs').innerHTML = ['all'].concat(srcs).map(function (s) {
@@ -2257,7 +2859,8 @@
     $('dlListSub').textContent = DK === 'news'
       ? '按栏目 / 平台排名排列，点标题看本机保存的正文'
       : (DK === 'mil' ? '国内（中国军网 / 人民网军事）+ 国际（央视国际军事），点标题看本机保存的正文'
-        : '「资讯与 AI 研判」页当日要闻，点标题看本机保存的正文');
+        : (DK === 'stock' ? 'A 股 / 港股 / 美股 / 日经 / 欧洲股市资讯，点标题看本机保存的正文'
+          : '每日黄金页当日财经要闻，点标题看本机保存的正文'));
   }
   function viewDocPath(p) {
     if (!p) { toast('这份文档没有路径'); return; }
@@ -2345,10 +2948,11 @@
   window.closeDoc = closeDoc;
   function runDaily() {
     var b = $('dlRunBtn'); b.disabled = true; b.textContent = '正在生成…';
-    toast('正在' + (DK === 'news' ? '采集央视新闻与热搜' : (DK === 'mil' ? '采集国内与国际军事要闻' : '获取当日资讯')) + '并做 AI 总结，约需 10–40 秒');
+    toast('正在' + (DK === 'news' ? '采集央视新闻与热搜' : (DK === 'mil' ? '采集国内与国际军事要闻' : (DK === 'stock' ? '采集股市资讯并研判' : '获取当日资讯')) ) + '并做 AI 总结，约需 10–40 秒');
     api('/api/daily/run', 'POST', { kind: DK }).then(function (r) {
       b.disabled = false; b.textContent = DK === 'news' ? '立即采集并 AI 总结'
-        : (DK === 'mil' ? '立即采集军事要闻并 AI 总结' : '立即获取资讯并 AI 总结');
+        : (DK === 'mil' ? '立即采集军事要闻并 AI 总结'
+          : (DK === 'stock' ? '立即采集股市资讯并 AI 总结' : '立即获取资讯并 AI 总结'));
       var d = r.data || {};
       if (!ok(r)) { toast('失败：' + (d.message || '未知错误')); }
       else {
@@ -2382,7 +2986,7 @@
     var cfg = (C && C.daily_all) || (DL && DL.config) || {};
     var ps = periodsOf(cfg);
     if (!ps.length) { toast('未勾选任何汇总周期，请先到设置页选择'); return; }
-    if (cfg.digest_send_mail && !confirm('将按已勾选的周期（' + periodText(cfg) + '）生成三板块汇总并发送合并邮件，继续？')) return;
+    if (cfg.digest_send_mail && !confirm('将按已勾选的周期（' + periodText(cfg) + '）生成四板块汇总并发送合并邮件，继续？')) return;
     toast('正在生成每日综合汇总…');
     api('/api/daily/digest_all', 'POST', { force: true, period: ps[0],
       send_mail: !!cfg.digest_send_mail }).then(function (r) {
@@ -2456,7 +3060,8 @@
       var xc = {}; try { xc = JSON.parse(x.counts_json || '{}') || {}; } catch (e) {}
       return '<div class="dc" onclick="viewDocPath(\'' + esc(String(x.path).replace(/\\/g, '\\\\').replace(/'/g, "\\'")) + '\')" title="' + esc(x.path) + '"><b>' + esc(x.day) + '</b><small>' +
         (x.ai_available ? 'AI 总结' : '无 AI 总结') + ' · ' + (DK === 'news' ? (xc.cctv || 0) + '+' + (xc.hot || 0) + ' 条'
-          : (DK === 'mil' ? (xc.mil_domestic || 0) + '+' + (xc.mil_world || 0) + ' 条' : (xc.brief || 0) + ' 条')) +
+          : (DK === 'mil' ? (xc.mil_domestic || 0) + '+' + (xc.mil_world || 0) + ' 条'
+            : (DK === 'stock' ? (xc.stock || 0) + ' 条' : (xc.brief || 0) + ' 条'))) +
         (xc.content ? ' · 正文 ' + xc.content + ' 篇' : '') + '</small>' +
         (x.snippet ? '<small style="display:block;white-space:normal;line-height:1.4">' + esc(x.snippet.slice(0, 46)) + '…</small>' : '') + '</div>';
     }).join('');
@@ -2476,7 +3081,7 @@
     var m = curMonth();
     var start = ($('dlStart') && $('dlStart').value) || (m + '-01');
     var end = ($('dlEnd') && $('dlEnd').value) || (m + '-31');
-    var label = (kind === 'all' ? '三板块' : '本板块') + ' ' + start + ' 至 ' + end;
+    var label = (kind === 'all' ? '四板块' : '本板块') + ' ' + start + ' 至 ' + end;
     api('/api/export/daily', 'POST', { kind: kind || DK, start: start, end: end }).then(function (r) {
       var d = r.data || {};
       if (!ok(r)) { toast('导出失败：' + (d.message || '未知错误')); return; }
@@ -2960,6 +3565,7 @@
     return { scheduled: '定时', manual: '手动', startup: '启动', retry: '重试' }[s] || (s || '—');
   }
   var TASK_RUNS = [], TASK_PAGE = 1, TASK_PAGE_SIZE = 6, TASK_DETAIL = null;
+  var MAIL_RUNS = [], MAIL_PAGE = 1, MAIL_PAGE_SIZE = 6;
   var TASK_DOC_KIND = '', TASK_DOC_DAY = '';
   function renderTaskTimeline() {
     if (!$('taskTimeline')) return;
@@ -2990,6 +3596,52 @@
     renderTaskTimeline();
   }
   window.taskPage = taskPage;
+  function mailStatusCn(s) {
+    s = String(s || '');
+    return { ok: '已发送', sent: '已发送', failed: '发送失败', error: '发送失败', pending: '待发送' }[s] || (s || '—');
+  }
+  function mailStatusCls(s) {
+    s = String(s || '');
+    return (s === 'ok' || s === 'sent') ? 'blue' : ((s === 'failed' || s === 'error') ? 'red' : 'gray');
+  }
+  function reportTypeCn(t) {
+    t = String(t || '');
+    return { daily_all: '每日综合', daily_stock: '每日股市', daily_brief: '每日黄金',
+             daily_news: '每日新闻', daily_mil: '每日军事', daily_summary: '每日总结',
+             digest_all: '综合汇总', digest_brief: '黄金汇总', digest_stock: '股市汇总',
+             flash: '黄金快报', history_analysis: '时段研判' }[t] || (t || '报告');
+  }
+  function renderTaskMails() {
+    if (!$('taskMailList')) return;
+    var pages = Math.max(1, Math.ceil(MAIL_RUNS.length / MAIL_PAGE_SIZE));
+    if (MAIL_PAGE > pages) MAIL_PAGE = pages;
+    if (MAIL_PAGE < 1) MAIL_PAGE = 1;
+    var start = (MAIL_PAGE - 1) * MAIL_PAGE_SIZE;
+    var pageRows = MAIL_RUNS.slice(start, start + MAIL_PAGE_SIZE);
+    $('taskMailList').innerHTML = pageRows.length ? pageRows.map(function (x) {
+      var canOpen = x.report_id ? '<button class="btn sm" onclick="openReport(' + x.report_id + ')">预览报告</button>' : '';
+      return '<div class="runrow">' +
+        '<div class="rhead"><b>' + esc(x.subject || '（无主题记录）') + '</b>' +
+        '<span class="tag ' + mailStatusCls(x.status) + '">' + esc(mailStatusCn(x.status)) + '</span>' +
+        '<small>' + esc(fmtBj(x.sent_at)) + '</small></div>' +
+        '<div class="rdesc">' + esc(reportTypeCn(x.report_type)) +
+        ' · 收件人 ' + esc(x.recipient || '—') + ' · 渠道 ' + esc(x.channel || '—') +
+        (x.attempt_count ? ' · 尝试 ' + esc(x.attempt_count) + ' 次' : '') + '</div>' +
+        (x.error ? '<div class="errline">' + esc(x.error) + '</div>' : '') +
+        (canOpen ? '<div class="rclick">' + canOpen + '</div>' : '') + '</div>';
+    }).join('') : '<div class="empty">还没有邮件发送记录。</div>';
+    if ($('taskMailSub')) $('taskMailSub').textContent = '最近邮件记录 · 共 ' + MAIL_RUNS.length + ' 封 · 每页 6 条';
+    var pager = $('mailPager');
+    if (pager) pager.style.display = pages > 1 ? 'flex' : 'none';
+    if ($('mailPageInfo')) $('mailPageInfo').textContent = pages > 1 ? ('第 ' + MAIL_PAGE + ' / ' + pages + ' 页') : '';
+    if ($('mailPrev')) $('mailPrev').disabled = MAIL_PAGE <= 1;
+    if ($('mailNext')) $('mailNext').disabled = MAIL_PAGE >= pages;
+  }
+  function mailPage(delta) {
+    MAIL_PAGE += (delta || 0);
+    renderTaskMails();
+  }
+  window.mailPage = mailPage;
   function taskResult(raw) {
     if (!raw) return '无运行结果字段';
     try {
@@ -3023,7 +3675,7 @@
     $('tdResult').innerHTML = taskResult(r.source_status_json);
     $('tdError').textContent = r.error || '无';
     $('tdError').style.color = r.error ? '#A33' : '';
-    var docMap = { 'daily:news': 'news', 'daily:brief': 'brief', 'daily:mil': 'mil' };
+    var docMap = { 'daily:news': 'news', 'daily:brief': 'brief', 'daily:stock': 'stock', 'daily:mil': 'mil' };
     TASK_DOC_KIND = docMap[r.task_name] || '';
     TASK_DOC_DAY = String(r.started_at || '').slice(0, 10);
     var btn = $('tdDocBtn');
@@ -3054,6 +3706,8 @@
         if ($('taskUpcoming')) $('taskUpcoming').innerHTML = '<div class="empty">任务状态读取失败</div>';
         return;
       }
+      CP.sched = d;
+      if (CP.loaded) { cpRenderTasks(); cpRenderCal(); cpRenderStrip(); }
       if (!$('taskUpcoming')) return;
       $('taskNow').textContent = d.running
         ? ('调度器运行中' + (d.daily_running ? ' · 文档任务执行中' : ''))
@@ -3109,11 +3763,14 @@
       }).join('') : '<div class="empty">最近没有失败记录。任务成功或正常跳过不会显示在这里。</div>';
 
       TASK_RUNS = (d.recent_tasks || []).filter(function (x) { return x.task_name !== 'pipeline:prices'; });
-      var polls = (d.recent_tasks || []).length - TASK_RUNS.length;
+      var polls = d.price_poll_count !== undefined ? d.price_poll_count :
+        ((d.recent_tasks || []).length - TASK_RUNS.length);
       if ($('taskTimelineSub')) {
-        $('taskTimelineSub').textContent = '文档、汇总与采集任务' + (polls ? ' · 已折叠 ' + polls + ' 次价格轮询' : '');
+        $('taskTimelineSub').textContent = '文档、汇总与采集任务 · 每页 6 条' + (polls ? ' · 已折叠 ' + polls + ' 次价格轮询' : '');
       }
       renderTaskTimeline();
+      MAIL_RUNS = d.recent_mails || [];
+      renderTaskMails();
     }).catch(function (e) {
       if ($('taskNow')) $('taskNow').textContent = '读取失败：' + e;
       if ($('taskUpcoming')) $('taskUpcoming').innerHTML = '<div class="empty">读取任务状态失败：' + esc(e) + '</div>';
@@ -3142,50 +3799,176 @@
   }
   window.saveStorage = saveStorage;
 
-  var ALERT_TYPES = [['price_above', '价格高于'], ['price_below', '价格低于'],
-    ['pct_up', '涨幅达到(%)'], ['pct_down', '跌幅达到(%)'], ['ma20_above', '站上 MA20'], ['ma20_below', '跌破 MA20']];
-  function renderAlerts(rules) {
-    rules = rules || [];
-    $('alertList').innerHTML = rules.map(function (r, i) {
-      return '<div class="alertrow" data-i="' + i + '">' +
-        '<select>' + ALERT_TYPES.map(function (t) { return '<option value="' + t[0] + '"' + (r.type === t[0] ? ' selected' : '') + '>' + t[1] + '</option>'; }).join('') + '</select>' +
-        '<input class="val" type="number" step="0.01" value="' + esc(r.value) + '">' +
-        '<input class="note" placeholder="备注（选填）" value="' + esc(r.note || '') + '">' +
-        '<button class="sw' + (r.enabled !== false ? ' on' : '') + '" onclick="tog(this)"><i></i></button>' +
-        '<button class="mini del" onclick="delAlert(' + i + ')">删除</button></div>';
-    }).join('') || '<div class="empty">还没有提醒规则</div>';
+  /* ---------------- 局域网同步与邮件防重 ---------------- */
+  function fmtSyncTime(v) {
+    if (!v) return '尚未同步';
+    return String(v).replace('T', ' ').slice(5, 16);
   }
-  function addAlert() {
-    var rules = collectAlerts(); rules.push({ type: 'price_above', value: 600, note: '', enabled: true });
-    renderAlerts(rules);
+  function renderSync(st) {
+    syncState = st || {};
+    var onN = (st.online_count || 0) + 1;
+    var tag = $('syncOnlineTag');
+    if (!st.auto_sync) { tag.className = 'tag line'; tag.textContent = '本机未参与'; }
+    else { tag.className = 'tag blue'; tag.textContent = onN + ' 台在线'; }
+    $('syncIp').textContent = (st.local_ip || '127.0.0.1') + (st.auto_sync ? '' : ' · 未开启');
+    $('syncMail').textContent = st.email_masked || '未配置邮箱';
+    $('syncLast').textContent = fmtSyncTime(st.last_sync);
+    $('syncFullLast').textContent = fmtSyncTime(st.last_full_sync);
+    var fs = st.full_sync || {};
+    var fullBtn = $('syncFullBtn');
+    if (fullBtn) fullBtn.disabled = !st.auto_sync || !!fs.running;
+    var ft = '';
+    if (fs.running) ft = '全量同步：' + (fs.message || '处理中…') + '（' + (fs.percent || 0) + '%）';
+    else if (fs.finished_at) ft = '最近全量同步：' + (fs.message || '已完成');
+    else if (fs.error) ft = '最近全量同步失败：' + fs.error;
+    else if (!st.auto_sync) ft = '打开自动同步后，可从在线设备拉取新闻、文档、任务等全量数据。';
+    $('syncFullTip').textContent = ft;
+    var rows = st.rows || [];
+    $('syncList').innerHTML = rows.map(function (r) {
+      var self = !!r.self;
+      var dot = r.online || self ? ' on' : '';
+      var autoOn = !!r.auto_sync;
+      var mailOn = !!r.mail_dedupe;
+      var autoDis = self ? '' : ' disabled title="请在对方设备上修改"';
+      var mailDis = (!self || !st.auto_sync || !st.smtp_configured) ? ' disabled' : '';
+      var mailTitle = (!self) ? ' title="请在对方设备上修改"' : (!st.auto_sync ? ' title="请先打开自动同步"' : (!st.smtp_configured ? ' title="请先在上方配置 SMTP 发件邮箱"' : ''));
+      return '<tr data-id="' + esc(r.id) + '">' +
+        '<td><div class="dev"><span class="dot' + dot + '"></span><b>' + esc(r.name || '未命名设备') + '</b>' +
+        (self ? '<span class="tag line">本机</span>' : '') + '</div></td>' +
+        '<td>' + esc(r.ip || '—') + '</td>' +
+        '<td>' + esc(r.email_masked || '未配置邮箱') + '</td>' +
+        '<td class="ctr"><button class="sw' + (autoOn ? ' on' : '') + '"' + autoDis +
+        (self ? ' onclick="toggleSyncSelf(\'auto_sync\',this)"' : '') + '><i></i></button></td>' +
+        '<td class="ctr"><button class="sw' + (mailOn ? ' on' : '') + '"' + mailDis + mailTitle +
+        (self ? ' onclick="toggleSyncSelf(\'mail_dedupe\',this)"' : '') + '><i></i></button></td>' +
+        '</tr>';
+    }).join('') || '<tr><td colspan="5" class="empty">还没有设备，点「添加设备」开始</td></tr>';
+    var tip = '自动同步关闭时，本机不参与局域网账本；邮件防重仅在「自动同步开 + 本机 SMTP 已配置」时生效。对方的开关需要在对方电脑上修改。';
+    if (!st.smtp_configured) tip = '还没有配置 SMTP 发件邮箱：自动同步可以开，但邮件防重不会生效。请先在上方「邮箱配置」里填写发件邮箱与授权码。';
+    if (st.last_error) tip += ' 最近错误：' + st.last_error;
+    $('syncTip').textContent = tip;
+    renderSyncDiscovered(st.discovered || []);
   }
-  window.addAlert = addAlert;
-  function delAlert(i) {
-    var rules = collectAlerts(); rules.splice(i, 1); renderAlerts(rules);
+  function loadSyncStatus(silent) {
+    api('/api/sync/status').then(function (r) {
+      if (r.status === 200 && r.data && r.data.ok) renderSync(r.data);
+      else if (!silent) toast('同步状态读取失败：' + ((r.data || {}).message || '未知错误'));
+    }).catch(function (e) { if (!silent) toast('同步状态读取失败：' + e); });
   }
-  window.delAlert = delAlert;
-  function collectAlerts() {
-    var rows = document.querySelectorAll('#alertList .alertrow'), out = [];
-    for (var i = 0; i < rows.length; i++) {
-      var r = rows[i], v = parseFloat(r.querySelector('.val').value);
-      if (isNaN(v)) continue;
-      out.push({ id: 'r' + i, type: r.querySelector('select').value, value: v,
-                 note: r.querySelector('.note').value.slice(0, 60),
-                 enabled: r.querySelector('.sw').className.indexOf('on') >= 0 });
-    }
-    return out;
+  window.loadSyncStatus = loadSyncStatus;
+  function startSyncPoll() {
+    stopSyncPoll();
+    loadSyncStatus(true);
+    syncTimer = setInterval(function () { loadSyncStatus(true); }, 5000);
   }
-  function saveAlerts() {
-    var al = { enabled: isOn('f_al_enabled'), send_mail: isOn('f_al_mail'),
-               cooldown_hours: parseFloat($('f_al_cooldown').value) || 0,
-               max_age_minutes: parseInt($('f_al_max_age') && $('f_al_max_age').value, 10) || 15,
-               rules: collectAlerts() };
-    api('/api/config', 'POST', { config: { alerts: al }, summary: '到价提醒设置' }).then(function (r) {
+  function stopSyncPoll() {
+    if (syncTimer) { clearInterval(syncTimer); syncTimer = null; }
+  }
+  window.startSyncPoll = startSyncPoll;
+  window.stopSyncPoll = stopSyncPoll;
+  function toggleSyncSelf(kind, el) {
+    if (!syncState) return;
+    var auto = kind === 'auto_sync' ? !syncState.auto_sync : syncState.auto_sync;
+    var mail = kind === 'mail_dedupe' ? !syncState.mail_dedupe : syncState.mail_dedupe;
+    el.disabled = true;
+    api('/api/sync/settings', 'POST', { auto_sync: auto, mail_dedupe: mail }).then(function (r) {
+      if (!ok(r)) { toast('保存失败：' + ((r.data || {}).message || '未知错误')); el.disabled = false; return; }
+      if (auto && !syncState.smtp_configured) toast('自动同步已开；邮件防重要等 SMTP 配置完成后再生效');
+      else toast(auto ? '本机已加入局域网同步' : '本机已退出局域网同步');
+      renderSync((r.data || {}).status || {});
+      loadConfig();
+    }).catch(function (e) { el.disabled = false; toast('保存失败：' + e); });
+  }
+  window.toggleSyncSelf = toggleSyncSelf;
+  function saveSyncSettings() {
+    if (!syncState) { toast('同步状态还没读取完'); return; }
+    api('/api/sync/settings', 'POST', {
+      auto_sync: !!syncState.auto_sync, mail_dedupe: !!syncState.mail_dedupe
+    }).then(function (r) {
       if (!ok(r)) { toast('保存失败：' + ((r.data || {}).message || '未知错误')); return; }
-      toast('提醒设置已保存，行情采集后立即生效'); loadConfig();
-    });
+      renderSync((r.data || {}).status || {}); toast('同步设置已保存');
+    }).catch(function (e) { toast('保存失败：' + e); });
   }
-  window.saveAlerts = saveAlerts;
+  window.saveSyncSettings = saveSyncSettings;
+  function syncNow() {
+    api('/api/sync/now', 'POST', {}).then(function (r) {
+      var d = r.data || {};
+      if (!ok(r)) { toast('同步失败：' + (d.message || '未知错误')); return; }
+      toast('已与 ' + (d.peers || 0) + ' 台设备同步，合并 ' + (d.merged || 0) + ' 条记录');
+      loadSyncStatus(true);
+    }).catch(function (e) { toast('同步失败：' + e); });
+  }
+  window.syncNow = syncNow;
+  function syncFull() {
+    if (!confirm('全量同步会从所有在线已配对设备拉取新闻、文档、任务、研判、报告、历史等数据，按「合并导入」规则补缺：不覆盖本机，同名不同内容的文档另存副本。同步前会自动备份本机。是否继续？')) return;
+    api('/api/sync/full', 'POST', {}).then(function (r) {
+      var d = r.data || {};
+      if (!ok(r)) { toast('全量同步未开始：' + (d.message || '未知错误')); return; }
+      toast('已开始全量同步，正在检查在线设备');
+      loadSyncStatus(true);
+    }).catch(function (e) { toast('全量同步失败：' + e); });
+  }
+  window.syncFull = syncFull;
+  function renderSyncDiscovered(list) {
+    var box = $('syncDiscoverList');
+    if (!box) return;
+    list = list || [];
+    box.innerHTML = list.length ? list.map(function (d) {
+      return '<div class="sd"><span class="dot on" style="width:7px;height:7px;border-radius:50%;background:#16A36A"></span>' +
+        '<b>' + esc(d.name || '未命名设备') + '</b><span class="mono">' + esc(d.ip || '') + '</span>' +
+        '<span class="tag line">' + esc(d.email_masked || '未配置邮箱') + '</span>' +
+        '<button class="btn sm" onclick="useSyncDevice(\'' + esc(d.ip || '') + '\',' + (d.p2p_port || 45871) + ')">填入</button></div>';
+    }).join('') : '<div class="hint">还没有发现未配对设备。确认两台电脑在同一局域网、都打开了自动同步，再点「搜索局域网设备」。</div>';
+  }
+  function openSyncAdd() {
+    $('syncModal').className = 'modal-mask show';
+    $('syncPairCode').textContent = (syncState && syncState.pair_code) || '—';
+    renderSyncDiscovered((syncState && syncState.discovered) || []);
+    loadSyncStatus(true);
+    setTimeout(function () { $('syncHost').focus(); }, 80);
+  }
+  window.openSyncAdd = openSyncAdd;
+  function closeSyncAdd() { $('syncModal').className = 'modal-mask'; }
+  window.closeSyncAdd = closeSyncAdd;
+  function useSyncDevice(ip, port) {
+    $('syncHost').value = ip || '';
+    $('syncPort').value = port || 45871;
+    $('syncCode').focus();
+  }
+  window.useSyncDevice = useSyncDevice;
+  function makePairCode() {
+    api('/api/sync/pair/start', 'POST', {}).then(function (r) {
+      var d = r.data || {};
+      if (!ok(r)) { toast('生成失败：' + (d.message || '未知错误')); return; }
+      $('syncPairCode').textContent = d.code || '—';
+      $('syncPairHint').textContent = '配对码 ' + (d.code || '') + '，5 分钟内有效；请到对方电脑的「添加设备」里填写本机 IP ' +
+        (d.ip || '') + ' 与端口 ' + (d.p2p_port || 45871) + '。';
+    }).catch(function (e) { toast('生成失败：' + e); });
+  }
+  window.makePairCode = makePairCode;
+  function discoverSync() {
+    api('/api/sync/discover', 'POST', {}).then(function (r) {
+      var d = r.data || {};
+      if (!ok(r)) { toast('搜索失败：' + (d.message || '未知错误')); return; }
+      renderSyncDiscovered(d.discovered || []);
+      toast('已广播搜索，发现 ' + ((d.discovered || []).length) + ' 台未配对设备');
+    }).catch(function (e) { toast('搜索失败：' + e); });
+  }
+  window.discoverSync = discoverSync;
+  function pairSyncDevice() {
+    var host = ($('syncHost').value || '').trim();
+    var port = parseInt($('syncPort').value, 10) || 45871;
+    var code = ($('syncCode').value || '').trim();
+    if (!host) { toast('请填写对方 IP'); return; }
+    if (!/^\d{6}$/.test(code)) { toast('配对码是 6 位数字'); return; }
+    api('/api/sync/pair', 'POST', { host: host, port: port, code: code }).then(function (r) {
+      var d = r.data || {};
+      if (!ok(r)) { toast('配对失败：' + (d.message || '未知错误')); return; }
+      toast('已配对：' + ((d.peer || {}).name || host));
+      closeSyncAdd(); loadSyncStatus(true);
+    }).catch(function (e) { toast('配对失败：' + e); });
+  }
+  window.pairSyncDevice = pairSyncDevice;
 
   function openSetup() {
     var s = (C && C.smtp) || {}, d = (C && C.deepseek) || {};
@@ -3241,7 +4024,9 @@
   clock(); setInterval(clock, 1000);
   setHistoryPreset('6m', true);
   initWindowControls();
+  document.body.classList.add('is-cockpit');
   loadState();
+  loadCockpit(false);
   loadHistoryRuns();
   setTimeout(loadConfig, 300);
   setInterval(function () { if (document.visibilityState === 'visible') loadState(); }, 30000);
@@ -3250,7 +4035,7 @@
   var pm = /[?&]page=([a-z0-9-]+)/i.exec(location.search);
   if (pm) go(pm[1].toLowerCase());
   // 支持 ?page=daily&kind=mil 直达某个每日模块页签
-  var km = /[?&]kind=(news|brief|mil)/i.exec(location.search);
+  var km = /[?&]kind=(news|brief|stock|mil)/i.exec(location.search);
   if (km) setDailyKind(km[1].toLowerCase());
   // 支持 ?page=multisite&ms=bilibili 直达某个平台官方页面（嵌入当前窗口，不新建窗口）
   var mm = /[?&]ms=(bilibili|tieba|weibo|zhihu|douyin)/i.exec(location.search);

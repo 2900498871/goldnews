@@ -6,7 +6,7 @@ import threading
 import time
 
 from .ai import Analyzer
-from .news import NewsCollector
+from .news import NewsCollector, StockNewsCollector
 from .notifier import Mailer
 from .prices import PriceCollector
 from .renderer import render_daily, render_flash, mail_prefix
@@ -22,6 +22,7 @@ class Pipeline:
         self.log = logger
         self.prices = PriceCollector(cfg_store, db, logger)
         self.news = NewsCollector(cfg_store, db, logger)
+        self.stock_news = StockNewsCollector(cfg_store, db, logger)
         self.ai = Analyzer(cfg_store, db, logger)
         self.mailer = Mailer(cfg_store, db, logger)
         self.lock = threading.RLock()
@@ -110,11 +111,13 @@ class Pipeline:
                             ai_result = None
                 if kind in ("flash", "daily_summary", "full"):
                     rtype = "daily_summary" if kind == "daily_summary" else "flash"
+                    stocks = self._stocks_pack()
                     if rtype == "daily_summary":
                         report = render_daily(snapshot, news, ai_result or {}, self._signal_review(),
-                                              prefix=mail_prefix(cfg))
+                                              prefix=mail_prefix(cfg), stocks=stocks)
                     else:
-                        report = render_flash(snapshot, news, ai_result or {}, prefix=mail_prefix(cfg))
+                        report = render_flash(snapshot, news, ai_result or {}, prefix=mail_prefix(cfg),
+                                              stocks=stocks)
                     report["signal_id"] = None
                     report["id"] = self.db.insert_report(report)
                 if send_mail is None:
@@ -141,6 +144,23 @@ class Pipeline:
                 self.db.event("error", "pipeline 失败：" + msg[:200])
                 self.log.exception("pipeline failed")
                 return {"ok": False, "message": msg, "source_status": src_status}
+
+    def _stocks_pack(self) -> dict | None:
+        """邮件用股市板块：行情 + 6 个月走势 + 缓存研判 + 最新 5 条股市资讯。
+
+        股市接口不可用时返回 None，邮件仍正常发送，只是不展示股市板块。
+        """
+        try:
+            from .stocks import overview, chart, insight
+            news = self.db.recent_stock_news(24, 5)
+            ov = overview(self.cfg.data_dir)
+            ch = chart(self.cfg.data_dir, period="6m")
+            ins = insight(self.cfg.data_dir, ov, ch, self.db.recent_stock_news(24, 8),
+                          ai=self.ai, force=False)
+            return {"overview": ov, "chart": ch, "insight": ins, "news": news}
+        except Exception as e:
+            self.log.info("股市板块不可用，邮件跳过：%s", str(e)[:120])
+            return None
 
     def _signal_review(self) -> str:
         rows = self.db.recent_signals(2)
@@ -176,7 +196,7 @@ class Pipeline:
             "news": self.db.recent_news(24, 8),
             "signal": signal,
             "signals": self.db.recent_signals(10),
-            "reports": self.db.recent_reports(10),
+            "reports": self.db.recent_reports(500),
             "deliveries": self.db.recent_deliveries(10),
             "tasks": self.db.recent_tasks(10),
             "events": self.db.recent_events(20),

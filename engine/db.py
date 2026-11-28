@@ -11,7 +11,7 @@ from datetime import timedelta
 
 from .util import iso_bj, now_bj, short_hash
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 4
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS instance_meta (
@@ -34,6 +34,13 @@ CREATE TABLE IF NOT EXISTS news_item (
   topic TEXT, importance INTEGER, fetched_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_news_time ON news_item(fetched_at);
+CREATE TABLE IF NOT EXISTS stock_news_item (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, dedup_hash TEXT UNIQUE, title TEXT, summary TEXT,
+  url TEXT, source TEXT, published_at_local TEXT, published_at_bj TEXT, language TEXT,
+  market TEXT, topic TEXT, importance INTEGER, fetched_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_stock_news_time ON stock_news_item(fetched_at);
+CREATE INDEX IF NOT EXISTS idx_stock_news_market ON stock_news_item(market, fetched_at);
 CREATE TABLE IF NOT EXISTS ai_signal (
   id INTEGER PRIMARY KEY AUTOINCREMENT, as_of_bj TEXT, horizon TEXT, direction TEXT,
   confidence TEXT, signal_json TEXT, prompt_version TEXT, model TEXT,
@@ -50,6 +57,12 @@ CREATE TABLE IF NOT EXISTS delivery_log (
   channel TEXT, recipient TEXT, status TEXT, attempt_count INTEGER, error TEXT,
   sent_at TEXT, instance_id TEXT
 );
+CREATE TABLE IF NOT EXISTS sync_mail_ledger (
+  dedupe_key TEXT PRIMARY KEY, kind TEXT, period_key TEXT, sender_fp TEXT,
+  recipients_fp TEXT, subject TEXT, message_id TEXT, status TEXT, owner_peer TEXT,
+  sent_at TEXT, updated_at TEXT, detail TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sync_mail_time ON sync_mail_ledger(sent_at);
 CREATE TABLE IF NOT EXISTS usage_counter (
   date TEXT, instance_id TEXT, calls INTEGER DEFAULT 0, prompt_tokens INTEGER DEFAULT 0,
   completion_tokens INTEGER DEFAULT 0, PRIMARY KEY(date, instance_id)
@@ -246,6 +259,39 @@ class DB:
             "BETWEEN ? AND ? ORDER BY published_at_bj DESC, id DESC LIMIT ?",
             (start_date, end_date, limit))
 
+    # ---- 股市资讯（独立表，不与黄金 news_item 混用） ----
+    def insert_stock_news(self, n: dict) -> bool:
+        try:
+            self.run("INSERT INTO stock_news_item(dedup_hash,title,summary,url,source,"
+                     "published_at_local,published_at_bj,language,market,topic,importance,fetched_at) "
+                     "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                     (n["dedup_hash"], n.get("title"), n.get("summary"), n.get("url"),
+                      n.get("source"), n.get("published_at_local"), n.get("published_at_bj"),
+                      n.get("language"), n.get("market"), n.get("topic"),
+                      n.get("importance", 0), n.get("fetched_at")))
+            return True
+        except sqlite3.IntegrityError:
+            return False
+
+    def recent_stock_news(self, hours: int = 24, limit: int = 8) -> list[dict]:
+        cutoff = (now_bj() - timedelta(hours=max(1, int(hours)))).strftime("%Y-%m-%d %H:%M:%S")
+        return self.rows(
+            "SELECT * FROM stock_news_item WHERE "
+            "COALESCE(NULLIF(published_at_bj,''), NULLIF(substr(fetched_at,1,19),'')) >= ? "
+            "ORDER BY importance DESC, id DESC LIMIT ?", (cutoff, limit))
+
+    def stock_news_of_day(self, day: str, limit: int = 60) -> list[dict]:
+        """按发布日（缺发布时间时按抓取日）取某天的股市资讯。"""
+        return self.rows(
+            "SELECT * FROM stock_news_item WHERE COALESCE(NULLIF(substr(published_at_bj,1,10),''), "
+            "substr(fetched_at,1,10))=? ORDER BY importance DESC, id DESC LIMIT ?", (day, limit))
+
+    def stock_news_between(self, start_date: str, end_date: str, limit: int = 300) -> list[dict]:
+        return self.rows(
+            "SELECT * FROM stock_news_item WHERE COALESCE(NULLIF(substr(published_at_bj,1,10),''), "
+            "substr(fetched_at,1,10)) BETWEEN ? AND ? "
+            "ORDER BY published_at_bj DESC, id DESC LIMIT ?", (start_date, end_date, limit))
+
     # ---- 信号 ----
     def insert_signal(self, s: dict):
         return self.run("INSERT INTO ai_signal(as_of_bj,horizon,direction,confidence,signal_json,"
@@ -277,6 +323,10 @@ class DB:
         return self.rows("SELECT id,report_date,report_type,subject,generated_at,signal_id "
                          "FROM daily_report ORDER BY id DESC LIMIT ?", (limit,))
 
+    def latest_report(self, report_type: str):
+        return self.one("SELECT * FROM daily_report WHERE report_type=? ORDER BY id DESC LIMIT 1",
+                        (report_type,))
+
     def report(self, rid: int):
         return self.one("SELECT * FROM daily_report WHERE id=?", (rid,))
 
@@ -292,6 +342,12 @@ class DB:
 
     def recent_deliveries(self, limit: int = 20):
         return self.rows("SELECT * FROM delivery_log ORDER BY id DESC LIMIT ?", (limit,))
+
+    def recent_mails(self, limit: int = 60):
+        return self.rows("SELECT d.id,d.message_id,d.report_id,d.channel,d.recipient,d.status,"
+                         "d.attempt_count,d.error,d.sent_at,r.subject,r.report_type,r.report_date "
+                         "FROM delivery_log d LEFT JOIN daily_report r ON r.id=d.report_id "
+                         "ORDER BY d.id DESC LIMIT ?", (limit,))
 
     def mails_today(self) -> int:
         d = now_bj().strftime("%Y-%m-%d")
@@ -326,8 +382,21 @@ class DB:
                  (iso_bj(), status, json.dumps(source_status or {}, ensure_ascii=False),
                   (error or "")[:500], latency, tid))
 
-    def recent_tasks(self, limit=20):
-        return self.rows("SELECT * FROM task_run ORDER BY id DESC LIMIT ?", (limit,))
+    def recent_tasks(self, limit=20, exclude_task=None, only_task=None):
+        sql = "SELECT * FROM task_run"
+        params = []
+        where = []
+        if only_task:
+            where.append("task_name=?")
+            params.append(only_task)
+        if exclude_task:
+            where.append("task_name<>?")
+            params.append(exclude_task)
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY id DESC LIMIT ?"
+        params.append(limit)
+        return self.rows(sql, tuple(params))
 
     def slot_fired(self, key: str) -> bool:
         return self.one("SELECT 1 FROM slot_fire WHERE fire_key=?", (key,)) is not None
@@ -552,7 +621,7 @@ class DB:
                "schema_version": SCHEMA_VERSION}
         try:
             with self.conn() as c:
-                for table in ("price_tick", "news_item", "daily_item", "daily_doc",
+                for table in ("price_tick", "news_item", "stock_news_item", "daily_item", "daily_doc",
                               "article_cache", "event_log", "task_run"):
                     out[table] = int(c.execute("SELECT COUNT(*) FROM %s" % table).fetchone()[0])
                 out["free_pages"] = int(c.execute("PRAGMA freelist_count").fetchone()[0])

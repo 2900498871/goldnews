@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
-"""每日新闻 / 每日资讯：采集 → AI 总结 → 每日 Markdown 文档 → 周期汇总 → 邮箱。
+"""每日新闻 / 每日黄金 / 每日股市 / 每日军事新闻：采集 → AI 总结 → 每日 Markdown 文档 → 周期汇总 → 邮箱。
 
 每日新闻（kind=news）：央视网要闻/国内/国际/社会/科技 + 微博/百度/抖音/B站/知乎热搜，
                      按栏目与平台排名列表展示，AI 归纳成日报。
-每日资讯（kind=brief）：本端已采集的财经要闻（news_item 表）按日落成文档，AI 归纳当日要点。
+每日黄金（kind=brief）：本端已采集的财经要闻（news_item 表）按日落成文档，AI 归纳当日要点。
+每日股市（kind=stock）：股市资讯单独采集进 stock_news_item 表，按日落成文档，附当日股市研判。
 
-文档一律落在本机（默认 数据目录/每日新闻、数据目录/每日资讯，可在设置里改），
+文档一律落在本机（默认 数据目录/每日新闻、每日黄金、每日股市、每日军事新闻，可在设置里改），
 每天一份 Markdown；周期汇总（每天 / 每月 / 每半年 / 每年 / 自定义天数）由 AI 对
 区间内各日总结做二次归纳，写入「汇总」子目录，并按设置发送到邮箱。
 
@@ -18,6 +19,7 @@ import html as _html
 import json
 import os
 import re
+import shutil
 import threading
 from calendar import monthrange
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -32,10 +34,11 @@ BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
 
 KINDS = {"news": {"name": "每日新闻", "folder": "每日新闻"},
-         "brief": {"name": "每日资讯", "folder": "每日资讯"},
+         "brief": {"name": "每日黄金", "folder": "每日黄金"},
+         "stock": {"name": "每日股市", "folder": "每日股市"},
          "mil": {"name": "每日军事新闻", "folder": "每日军事新闻"}}
 # 类型 → config.json 里的配置节名（每日新闻的配置节历史上叫 daily）
-SECTION = {"news": "daily", "brief": "brief", "mil": "mil"}
+SECTION = {"news": "daily", "brief": "brief", "stock": "stock", "mil": "mil"}
 
 
 def _sec(cfg: dict, kind: str) -> dict:
@@ -92,6 +95,20 @@ BRIEF_DAY_SYSTEM = """你是财经资讯编辑助理，读者是一位关注黄�
 - 仅当材料里有「当日 AI 研判」时输出：原样转述其中的走向与建议，不改写、不强化、不补充新的判断；没有就不写这一节。
 3. 保持中立，只转述事实。全文 250–450 字，直接输出正文，不要开场白和结尾客套。"""
 
+STOCK_DAY_SYSTEM = """你是全球股市资讯编辑，读者是一位关注主要股票市场、但不做个股交易的个人投资者。
+请根据给出的「当日股市资讯」清单（标题 / 摘要 / 来源 / 市场）和「当日股市研判」，写一份客观、简洁的中文 Markdown 日报。规则：
+1. 只依据材料归纳，不编造、不补充材料之外的信息。
+2. 输出结构固定为以下二级标题：
+## 今日要点
+- 4–6 条，每条一句话，覆盖 A 股、港股、美股、日经、欧洲里最重要的市场动态；
+## 区域与指数
+- 按 A 股 / 港股 / 美股 / 日经 / 欧洲归纳，说明哪些市场偏强、哪些偏弱；没有材料的市场如实写「今日无直接消息」；
+## 相对占优市场
+- 仅当材料里有研判时输出：原样转述相对占优/中性/相对谨慎的结论与依据，不改写、不强化；没有就不写这一节；
+## 风险与观察
+- 3–5 条，列出利率、通胀、地缘、汇率、财报等观察变量。只陈述事实，不预测点位，不给个股、ETF、仓位或买卖时点。
+3. 保持中立，不评价政治人物与政策。全文 300–550 字，直接输出正文，不要开场白和结尾客套。"""
+
 DIGEST_SYSTEM = """你是新闻编辑助理。下面是某一段时间内每一天的新闻摘要（按日期排列）。
 请写一份客观、简洁的中文 Markdown 阶段综述。规则：
 1. 只依据材料归纳，不编造、不补充材料之外的信息。
@@ -105,6 +122,17 @@ DIGEST_SYSTEM = """你是新闻编辑助理。下面是某一段时间内每一�
 3. 保持中立，只转述事实，不对政治人物、政策、国家或群体作褒贬评价。
 4. 全文 600–1000 字，直接输出正文，不要开场白和结尾客套。"""
 
+STOCK_DIGEST_SYSTEM = """你是全球股市资讯编辑。下面是某一段时间内每一天的股市日报摘要（按日期排列）。
+请写一份客观、简洁的中文 Markdown 阶段综述。规则：
+1. 只依据材料归纳，不编造、不补充材料之外的信息。
+2. 输出结构固定为三个二级标题：
+## 阶段综述
+- 5–8 条，归纳 A 股 / 港股 / 美股 / 日经 / 欧洲这段时间的主要脉络与变化；
+## 区域强弱变化
+- 3–5 条，说明哪些市场持续偏强、哪些转弱，尽量带出大致时间；
+## 风险与观察
+- 3–5 条，列出利率、通胀、地缘、汇率、财报等变量。只陈述事实，不预测点位，不给个股、ETF、仓位或买卖时点。
+3. 保持中立。全文 600–1000 字，直接输出正文，不要开场白和结尾客套。"""
 DIGEST_MAP_SYSTEM = """你是新闻编辑助理。请把给出的这一段区间内的每日新闻摘要压缩成要点清单：
 Markdown 无序列表，不超过 350 字，保留日期与关键事实、数字；只转述，不评价，不预测。直接输出正文。"""
 
@@ -154,24 +182,26 @@ MIL_DIGEST_SYSTEM = """你是军事新闻编辑助理。下面是某一段时间
 4. 全文 600–1000 字，直接输出正文，不要开场白和结尾客套。"""
 
 COMBINED_DAY_SYSTEM = """你是「日常小助手」的编辑，读者是一位只做黄金积存（银行积存金定投与买卖）的个人投资者。
-材料是今天已经分别生成的三份日报 AI 总结：每日新闻、每日资讯、每日军事新闻。请把它们整合成**一封**给读者看的邮件正文（Markdown）。规则：
-1. 只依据材料归纳，不编造、不补充材料之外的信息；三份材料都没提到的不写。英文内容用中文转述。
+材料是今天已经分别生成的四份日报 AI 总结：每日新闻、每日黄金、每日股市、每日军事新闻。请把它们整合成**一封**给读者看的邮件正文（Markdown）。规则：
+1. 只依据材料归纳，不编造、不补充材料之外的信息；四份材料都没提到的不写。英文内容用中文转述。
 2. 结构固定：
 # 每日综合 · 日期（周几）
 ## 今日要点
-- 3–5 条，跨三个板块挑出今天最值得知道的事，每条一句话；
+- 3–5 条，跨四个板块挑出今天最值得知道的事，每条一句话；
 ## 国内与国际要闻
 - 3–5 条，来自每日新闻；优先政策、经济数据、地缘与突发；
-## 财经资讯与市场
-- 3–5 条，来自每日资讯，说明对金价、美元、利率预期的含义；
+## 黄金资讯与市场
+- 3–5 条，来自每日黄金，说明对金价、美元、利率预期的含义；
+## 全球股市
+- 3–5 条，来自每日股市，覆盖 A 股 / 港股 / 美股 / 日经 / 欧洲，并转述相对占优市场结论；
 ## 军事动态
 - 3–5 条，来自每日军事新闻；国内 1–2 条、国际 1–3 条；
 ## 对黄金积存的参考
 - 2–4 条，只用条件化表述（「若……则……」），不给点位、不给仓位百分比、不下买卖指令；不确定时写「影响有限，按原计划执行」。
-3. 三个板块不重复同一条内容；同一事件只出现在最相关的一节。
-4. 全文 700–1100 字，直接输出正文，不要开场白和结尾客套。"""
+3. 四个板块不重复同一条内容；同一事件只出现在最相关的一节。
+4. 全文 800–1200 字，直接输出正文，不要开场白和结尾客套。"""
 
-COMBINED_DIGEST_SYSTEM = """你是「日常小助手」的编辑。材料是同一时间区间内三个板块的周期汇总文档：每日新闻、每日资讯、每日军事新闻。
+COMBINED_DIGEST_SYSTEM = """你是「日常小助手」的编辑。材料是同一时间区间内四个板块的周期汇总文档：每日新闻、每日黄金、每日股市、每日军事新闻。
 请整合成**一份**阶段综述邮件（Markdown）。规则：
 1. 只依据材料归纳，不编造、不补充材料之外的信息。
 2. 结构固定：
@@ -180,14 +210,16 @@ COMBINED_DIGEST_SYSTEM = """你是「日常小助手」的编辑。材料是同�
 - 4–6 条，跨板块归纳这段时间的主线，尽量带出大致时间；
 ## 新闻与政策
 - 3–5 条；
-## 财经与市场
+## 黄金与市场
 - 3–5 条，说明对金价与利率预期的影响；
+## 全球股市
+- 3–5 条，覆盖主要区域强弱与相对占优市场变化；
 ## 军事与地缘
 - 3–4 条，说明风险升温/降温及传导渠道；
 ## 对积存节奏的启示
 - 2–3 条，只用条件化表述，不给点位与仓位，不下买卖指令。
-3. 三个板块不重复同一条内容。
-4. 全文 800–1200 字，直接输出正文，不要开场白和结尾客套。"""
+3. 四个板块不重复同一条内容。
+4. 全文 900–1300 字，直接输出正文，不要开场白和结尾客套。"""
 
 
 # --------------------------------------------------------------------------
@@ -1015,8 +1047,8 @@ def _signal_lines(sig: dict | None) -> list[str]:
 def render_brief_doc(day: str, rows: list[dict], ai: dict, generated_at: str,
                      sig: dict | None = None, amap: dict | None = None, art_name: str = "") -> str:
     anchors = _anchor_map(rows, amap or {})
-    L = ["# 每日资讯 · %s（%s）" % (day, _weekday(day)), "",
-         "> 生成时间：%s ｜ 内容：「资讯与 AI 研判」页当日财经要闻 %d 条%s" % (
+    L = ["# 每日黄金 · %s（%s）" % (day, _weekday(day)), "",
+         "> 生成时间：%s ｜ 内容：每日黄金页当日财经要闻 %d 条%s" % (
              bj_str(datetime.fromisoformat(generated_at), "%Y-%m-%d %H:%M:%S") if generated_at else "—",
              len(rows), " + 当日 AI 研判" if sig else ""),
          "> 要闻正文已抓取存到本机，界面里点条目标题即可看全文；"
@@ -1043,7 +1075,75 @@ def render_brief_doc(day: str, rows: list[dict], ai: dict, generated_at: str,
             line += " ｜ 正文 #a%d" % an
         L.append(line)
     if not rows:
-        L.append("_当日暂无已采集的财经要闻（可到「资讯与 AI 研判」页点「立即获取资讯」）。_")
+        L.append("_当日暂无已采集的财经要闻（可到「每日新闻 → 每日黄金」页点「立即获取资讯」）。_")
+    L += ["", "---", "", DISCLAIMER_MD, ""]
+    return "\n".join(L)
+
+
+def _stock_signal_lines(sig: dict | None) -> list[str]:
+    if not sig:
+        return []
+    lt = sig.get("long_term") or {}
+    av = sig.get("ai_view") or {}
+    rm = sig.get("relative_market") or {}
+    out = []
+    if rm.get("preferred_markets"):
+        names = "、".join(str(x.get("name") or x.get("id") or "") for x in rm["preferred_markets"]
+                         if isinstance(x, dict)) or "—"
+        out.append("- 相对占优市场：%s（%s）" % (names, rm.get("relative_view") or "中性"))
+    if rm.get("basis"):
+        out.append("- 判断依据：%s" % rm["basis"])
+    if lt.get("summary"):
+        out.append("- 长期：%s（%s）" % (lt["summary"], lt.get("stance") or "中性"))
+    short = av.get("short") or {}
+    mid = av.get("mid") or {}
+    if short.get("text"):
+        out.append("- 短期：%s" % short["text"])
+    if mid.get("text"):
+        out.append("- 中长期：%s" % mid["text"])
+    if av.get("watch"):
+        out.append("- 观察：%s" % "；".join(str(x) for x in av["watch"][:4]))
+    if av.get("risks"):
+        out.append("- 风险：%s" % "；".join(str(x) for x in av["risks"][:3]))
+    return out
+
+
+def render_stock_doc(day: str, rows: list[dict], ai: dict, generated_at: str,
+                     sig: dict | None = None, amap: dict | None = None, art_name: str = "") -> str:
+    """每日股市：结构对齐每日黄金，只把数据源换成股市资讯与股市研判。"""
+    anchors = _anchor_map(rows, amap or {})
+    rm = (sig or {}).get("relative_market") or {}
+    markets = "、".join(str(x.get("name") or "") for x in rm.get("preferred_markets") or []
+                        if isinstance(x, dict) and x.get("name"))
+    L = ["# 每日股市 · %s（%s）" % (day, _weekday(day)), "",
+         "> 生成时间：%s ｜ 内容：每日股市页当日股市资讯 %d 条%s" % (
+             bj_str(datetime.fromisoformat(generated_at), "%Y-%m-%d %H:%M:%S") if generated_at else "—",
+             len(rows), " + 当日股市研判" if sig else ""),
+         ("> 相对占优市场：%s（%s）" % (markets, rm.get("relative_view") or "中性")) if markets else
+         "> 相对占优市场：本次研判未给出明确结论",
+         "> 只收 A 股 / 港股 / 美股 / 日经 / 欧洲股市资讯；仅陈述事实，不构成投资建议，不给个股、ETF、点位或仓位。"]
+    if art_name and anchors:
+        L.append("> 全文文件 `%s`（共 %d 篇，条目后的「正文 #aN」就是该文件里的第 N 篇）。"
+                 % (art_name, len(anchors)))
+    L += ["", "## AI 总结", "",
+          _demote((ai.get("text") or "").strip()) or
+          "> 本次未生成 AI 总结：%s" % (ai.get("reason") or "未知原因"), ""]
+    sig_lines = _stock_signal_lines(sig)
+    if sig_lines:
+        L += ["## 当日股市研判（原样留存）", ""] + sig_lines + [""]
+    L += ["## 当日要闻", ""]
+    for i, r in enumerate(rows, 1):
+        pub = (r.get("published_at_bj") or "")[11:16]
+        line = "%d. %s — %s%s%s" % (
+            i, _link(r.get("title"), r.get("url") or ""), r.get("source") or "—",
+            " · %s" % pub if pub else "",
+            " — %s" % r["summary"] if r.get("summary") else "")
+        an = anchors.get(article_key(r.get("url") or ""))
+        if art_name and an:
+            line += " ｜ 正文 #a%d" % an
+        L.append(line)
+    if not rows:
+        L.append("_当日暂无股市资讯（可到「每日新闻 → 每日股市」页点「立即采集并 AI 总结」）。_")
     L += ["", "---", "", DISCLAIMER_MD, ""]
     return "\n".join(L)
 
@@ -1159,7 +1259,7 @@ def _strip_title(md: str) -> str:
 # 服务
 # --------------------------------------------------------------------------
 class DailyService:
-    def __init__(self, cfg_store, db, ai, mailer, logger, collect_brief=None):
+    def __init__(self, cfg_store, db, ai, mailer, logger, collect_brief=None, collect_stock=None):
         self.cfg = cfg_store
         self.db = db
         self.ai = ai
@@ -1167,10 +1267,98 @@ class DailyService:
         self.log = logger
         # brief 的素材来自本端新闻采集：run_day('brief') 前先跑一次 kind=news 的采集
         self.collect_brief = collect_brief
+        # stock 的素材来自独立的股市资讯采集（stock_news_item 表），不与黄金新闻混用
+        self.collect_stock = collect_stock
         self.lock = threading.Lock()
         self._progress_lock = threading.Lock()
         self._progress = {"running": False, "mode": "", "step": 0, "total": 0,
                           "text": "", "started_at": "", "finished_at": "", "error": ""}
+        try:
+            self.migrate_doc_folders()
+        except Exception as e:  # 迁移失败不能阻断程序启动，但必须留痕
+            self.log.error("每日文档目录迁移失败：%s", str(e)[:200])
+
+    def migrate_doc_folders(self):
+        """旧「每日资讯」目录直接改名「每日黄金」，并同步 daily_doc.path。
+
+        不复制、不保留旧目录副本；目标目录已存在时不静默合并，只记录冲突，
+        避免新旧两套目录并存。
+        """
+        root = self.doc_root()
+        old = os.path.join(root, "每日资讯")
+        new = os.path.join(root, "每日黄金")
+        renamed = False
+        if os.path.isdir(old):
+            if os.path.isdir(new):
+                # 目标目录若只是空壳（曾被旧逻辑提前创建，可能还带空的月份子目录），
+                # 先清掉空壳再改名，否则会误判为“新旧并存”而把旧目录永久留下。
+                try:
+                    has_files = any(files for _, _, files in os.walk(new))
+                    if not has_files:
+                        for root2, dirs2, _files2 in os.walk(new, topdown=False):
+                            for d in dirs2:
+                                os.rmdir(os.path.join(root2, d))
+                        os.rmdir(new)
+                except OSError:
+                    pass
+            if os.path.isdir(new):
+                self.log.warning("每日文档目录迁移：旧目录 %s 与目标 %s 同时存在，未自动合并", old, new)
+            else:
+                try:
+                    os.rename(old, new)
+                    renamed = True
+                except OSError as e:
+                    # Windows 上目录被索引器/残留句柄占用时 rename 会拒绝访问；
+                    # 逐项移动内容再删空目录，效果等同改名，不保留副本。
+                    self.log.warning("每日文档目录迁移：改名被拒，改为逐项移动：%s", str(e)[:120])
+
+                    def _merge_move(src, dst):
+                        os.makedirs(dst, exist_ok=True)
+                        for name in os.listdir(src):
+                            s = os.path.join(src, name)
+                            d = os.path.join(dst, name)
+                            if os.path.isdir(s) and os.path.isdir(d):
+                                _merge_move(s, d)
+                                continue
+                            if os.path.isdir(d):
+                                shutil.rmtree(d)
+                            elif os.path.exists(d):
+                                os.remove(d)
+                            shutil.move(s, d)
+                        os.rmdir(src)
+
+                    try:
+                        for name in os.listdir(old):
+                            s = os.path.join(old, name)
+                            d = os.path.join(new, name)
+                            if os.path.isdir(s) and os.path.isdir(d):
+                                _merge_move(s, d)
+                            else:
+                                if os.path.isdir(d):
+                                    shutil.rmtree(d)
+                                elif os.path.exists(d):
+                                    os.remove(d)
+                                shutil.move(s, d)
+                        os.rmdir(old)
+                        renamed = True
+                        os.makedirs(new, exist_ok=True)
+                    except Exception as e2:
+                        self.log.warning("每日文档目录迁移：逐项移动失败，旧目录保留于 %s：%s",
+                                         old, str(e2)[:120])
+        os.makedirs(new, exist_ok=True)
+        os.makedirs(os.path.join(root, "每日股市"), exist_ok=True)
+        if renamed:
+            old_prefix = old + os.sep
+            rows = self.db.rows("SELECT day,path FROM daily_doc WHERE kind='brief' AND path LIKE ?",
+                                (old_prefix + "%",))
+            for r in rows:
+                p = str(r.get("path") or "")
+                if p.startswith(old_prefix):
+                    self.db.run("UPDATE daily_doc SET path=? WHERE day=? AND kind='brief'",
+                                (new + os.sep + p[len(old_prefix):], r["day"]))
+            self.db.audit("daily_migrate", "每日资讯目录已改名为每日黄金：%s" % new)
+            self.log.info("每日文档目录迁移完成：每日资讯 → 每日黄金")
+        return renamed
 
     def progress_state(self) -> dict:
         with self._progress_lock:
@@ -1399,6 +1587,28 @@ class DailyService:
                              "sources": sorted({r["src"] for r in rows})}
                     if not stats["mil_domestic"] and not stats["mil_world"]:
                         status["mil"] = "军事源：当日暂无稿件或采集失败"
+                elif kind == "stock":
+                    if self.collect_stock:
+                        try:
+                            r = self.collect_stock(trigger)
+                            status["stock_news"] = "股市资讯采集：" + (
+                                "完成" if r.get("ok", True) else r.get("message", "失败"))
+                            status["stock_news_stored"] = "本次入库 %s 条" % r.get("stored", 0)
+                        except Exception as e:
+                            status["stock_news"] = "股市资讯采集异常：%s" % str(e)[:100]
+                    rows = self.db.stock_news_of_day(day, max(1, min(200, int(sec.get("max_items") or 40))))
+                    sig = None
+                    try:
+                        from .stocks import overview as stocks_overview, chart as stocks_chart, \
+                            insight as stocks_insight
+                        ov = stocks_overview(self.cfg.data_dir)
+                        ch = stocks_chart(self.cfg.data_dir, period="6m")
+                        sig = stocks_insight(self.cfg.data_dir, ov, ch, self.db.recent_stock_news(24, 8),
+                                             ai=self.ai, force=False)
+                    except Exception as e:
+                        status["stock_insight"] = "股市研判不可用：%s" % str(e)[:100]
+                    stats = {"stock": len(rows), "signal": bool(sig),
+                             "preferred": ((sig or {}).get("relative_market") or {}).get("preferred_markets", [])}
                 else:
                     if self.collect_brief:
                         try:
@@ -1441,6 +1651,8 @@ class DailyService:
                     md = render_news_doc(day, rows, ai, stats, generated_at, art.get("map"), art_name)
                 elif kind == "mil":
                     md = render_mil_doc(day, rows, ai, stats, generated_at, art.get("map"), art_name)
+                elif kind == "stock":
+                    md = render_stock_doc(day, rows, ai, generated_at, sig, art.get("map"), art_name)
                 else:
                     md = render_brief_doc(day, rows, ai, generated_at, sig, art.get("map"), art_name)
                 path = self.day_path(kind, day)
@@ -1489,6 +1701,8 @@ class DailyService:
                 rows = self.db.daily_items(day, "news")
             elif kind == "mil":
                 rows = self.db.daily_items(day, "mil")
+            elif kind == "stock":
+                rows = self.db.stock_news_of_day(day, 60)
             else:
                 rows = self.db.news_of_day(day, 60)
             if not rows:
@@ -1510,6 +1724,9 @@ class DailyService:
                              "mil_world": len([r for r in rows if r.get("src") in MIL_WORLD_SRCS]),
                              "sources": sorted({r.get("src") for r in rows if r.get("src")})}
                     md = render_mil_doc(day, rows, ai, stats, generated_at)
+                elif kind == "stock":
+                    stats = {"stock": len(rows), "signal": False}
+                    md = render_stock_doc(day, rows, ai, generated_at, None)
                 else:
                     stats = {"brief": len(rows), "signal": False}
                     md = render_brief_doc(day, rows, ai, generated_at, None)
@@ -1532,7 +1749,7 @@ class DailyService:
                            for k in KINDS)
             if existing:
                 return {"ok": True, "day": day, "made": [],
-                        "message": "当天三份文档已存在，无需补生成", "combined": combined}
+                        "message": "当天四份文档已存在，无需补生成", "combined": combined}
             return {"ok": False, "day": day, "message": "没有可补生成的本机条目",
                     "skipped": skipped, "combined": combined}
         return {"ok": True, "day": day, "made": made,
@@ -1541,22 +1758,23 @@ class DailyService:
 
     def run_all_day(self, trigger: str = "manual", force: bool = False,
                     send_mail: bool | None = None) -> dict:
-        """三份日报依次生成，再合成一封「每日综合」邮件（设置页合并后的唯一入口）。"""
+        """四份日报依次生成，再合成一封「每日综合」邮件（设置页合并后的唯一入口）。"""
         plan = self.cfg.get().get("daily_all") or {}
         day = now_bj().strftime("%Y-%m-%d")
         started_at = iso_bj()
-        self._set_progress(running=True, mode="day", step=0, total=4,
+        kinds = ("news", "brief", "stock", "mil")
+        self._set_progress(running=True, mode="day", step=0, total=len(kinds) + 1,
                            text="准备采集", started_at=started_at, finished_at="", error="")
         results = {}
         try:
-            for idx, kind in enumerate(("news", "brief", "mil"), 1):
+            for idx, kind in enumerate(kinds, 1):
                 name = KINDS[kind]["name"]
-                self._set_progress(step=idx - 1, text="%s 采集中（%d/3）" % (name, idx))
+                self._set_progress(step=idx - 1, text="%s 采集中（%d/%d）" % (name, idx, len(kinds)))
                 results[kind] = self.run_day(kind, trigger=trigger, force=force, send_mail=False)
-                self._set_progress(step=idx, text="%s 已完成（%d/3）" % (name, idx))
+                self._set_progress(step=idx, text="%s 已完成（%d/%d）" % (name, idx, len(kinds)))
             if send_mail is None:
                 send_mail = bool(plan.get("send_mail"))
-            self._set_progress(step=3, text="AI 合成每日综合" + ("并发送邮件" if send_mail else ""))
+            self._set_progress(step=len(kinds), text="AI 合成每日综合" + ("并发送邮件" if send_mail else ""))
             # 无论是否发信，都生成一份「每日综合」本地文档；发信单独由 send_mail 控制
             combined = self.send_combined_day(day, force=force, send_mail=bool(send_mail))
             delivery = combined.get("delivery")
@@ -1570,8 +1788,8 @@ class DailyService:
             else:
                 tail = ""
             self.db.event("info" if ok else "error",
-                          "每日综合：三份文档 %s%s" % ("已生成" if ok else "生成失败", tail))
-            self._set_progress(running=False, step=4, text="已完成", finished_at=iso_bj())
+                          "每日综合：四份文档 %s%s" % ("已生成" if ok else "生成失败", tail))
+            self._set_progress(running=False, step=len(kinds) + 1, text="已完成", finished_at=iso_bj())
             return {"ok": ok, "day": day, "results": results, "combined": combined, "delivery": delivery}
         except Exception as e:
             self._set_progress(running=False, error="%s: %s" % (type(e).__name__, str(e)[:200]),
@@ -1594,10 +1812,10 @@ class DailyService:
 
     def send_combined_day(self, day: str | None = None, force: bool = False,
                           send_mail: bool = True) -> dict:
-        """把当天三份日报的 AI 总结交给 AI 合成一份「每日综合」Markdown，按需发信。"""
+        """把当天四份日报的 AI 总结交给 AI 合成一份「每日综合」Markdown，按需发信。"""
         day = day or now_bj().strftime("%Y-%m-%d")
         pieces, missing = [], []
-        for kind in ("news", "brief", "mil"):
+        for kind in ("news", "brief", "stock", "mil"):
             doc = self.db.one("SELECT * FROM daily_doc WHERE day=? AND kind=?", (day, kind))
             name = KINDS[kind]["name"]
             if not doc:
@@ -1613,6 +1831,8 @@ class DailyService:
                     brief_items = [r["title"] for r in self.db.daily_items(day, "news", None, 12)]
                 elif kind == "mil":
                     brief_items = [r["title"] for r in self.db.daily_items(day, "mil", None, 12)]
+                elif kind == "stock":
+                    brief_items = [r.get("title") or "" for r in self.db.stock_news_of_day(day, 12)]
                 else:
                     brief_items = [r.get("title") or "" for r in self.db.news_of_day(day, 12)]
                 pieces.append("【%s】\nAI 总结未生成；当日条目 %s：\n%s" % (
@@ -1626,7 +1846,7 @@ class DailyService:
         if ai.get("available"):
             body = _strip_title(ai.get("text") or "")
         else:
-            body = ("## 今日要点\n- 合并综述未生成（%s）；以下为三份日报的 AI 总结摘录\n\n%s" %
+            body = ("## 今日要点\n- 合并综述未生成（%s）；以下为四份日报的 AI 总结摘录\n\n%s" %
                     (ai.get("reason") or "未知原因", "\n\n".join(pieces)))
         md = title + "\n\n" + body.strip() + "\n"
         path = os.path.join(self.doc_root(), "每日综合", day[:7], day + ".md")
@@ -1643,13 +1863,13 @@ class DailyService:
 
     def run_all_digest(self, trigger: str = "manual", force: bool = False,
                        period: str | None = None, send_mail: bool | None = None) -> dict:
-        """统一周期汇总：三个模块按同一区间各出一份汇总文档，再合成一封汇总邮件。"""
+        """统一周期汇总：四个模块按同一区间各出一份汇总文档，再合成一封汇总邮件。"""
         plan = self.cfg.get().get("daily_all") or {}
         per = period or (digest_periods(plan) or [None])[0]
         if not per:
             return {"ok": False, "not_due": True, "message": "未勾选任何汇总周期，请先到设置页选择"}
         today = now_bj().date()
-        # 统一区间：取三个模块各自到期区间的并集，避免同一次汇总里各模块起止不一致
+        # 统一区间：取四个模块各自到期区间的并集，避免同一次汇总里各模块起止不一致
         ranges = []
         for kind in KINDS:
             r = self.due_range(kind, plan, today, per)
@@ -1662,17 +1882,17 @@ class DailyService:
                     "message": "所选周期都已汇总过，尚未到下一个周期；点「立即汇总」可强制重新生成"}
         start = min(x[0] for x in ranges)
         end = max(x[1] for x in ranges)
-        self._set_progress(running=True, mode="digest", step=0, total=4,
+        self._set_progress(running=True, mode="digest", step=0, total=len(KINDS) + 1,
                            text="%s 汇总准备中" % _period_label(per, start, end),
                            started_at=iso_bj(), finished_at="", error="")
         results = {}
         try:
             for idx, kind in enumerate(KINDS, 1):
                 name = KINDS[kind]["name"]
-                self._set_progress(step=idx - 1, text="%s 汇总中（%d/3）" % (name, idx))
+                self._set_progress(step=idx - 1, text="%s 汇总中（%d/%d）" % (name, idx, len(KINDS)))
                 results[kind] = self.run_digest(kind, trigger=trigger, force=force, send_mail=False,
                                                 period=per, rng=(start, end))
-                self._set_progress(step=idx, text="%s 汇总完成（%d/3）" % (name, idx))
+                self._set_progress(step=idx, text="%s 汇总完成（%d/%d）" % (name, idx, len(KINDS)))
             good = [r for r in results.values() if r.get("ok") and (r.get("markdown") or "").strip()]
             if not good:
                 reasons = [str(r.get("message") or "") for r in results.values() if r.get("message")]
@@ -1682,7 +1902,7 @@ class DailyService:
             missing = [KINDS[k]["name"] for k in KINDS
                        if not (results[k].get("ok") and (results[k].get("markdown") or "").strip())]
             label = _period_label(per, start, end)
-            self._set_progress(step=3, text="AI 合成每日综合汇总" + ("并发送邮件" if plan.get("digest_send_mail") else ""))
+            self._set_progress(step=len(KINDS), text="AI 合成每日综合汇总" + ("并发送邮件" if plan.get("digest_send_mail") else ""))
             pieces = ["【%s】\n%s" % (KINDS[k]["name"], (results[k].get("markdown") or "").strip())
                       for k in KINDS if results[k].get("ok") and (results[k].get("markdown") or "").strip()]
             user = "区间：%s\n\n%s" % (label, "\n\n".join(pieces))
@@ -1693,7 +1913,7 @@ class DailyService:
             if ai.get("available"):
                 body = _strip_title(ai.get("text") or "")
             else:
-                body = ("## 阶段主线\n- 合并综述未生成（%s）；以下为三个板块的汇总摘录\n\n%s" %
+                body = ("## 阶段主线\n- 合并综述未生成（%s）；以下为四个板块的汇总摘录\n\n%s" %
                         (ai.get("reason") or "未知原因", "\n\n".join(pieces)))
             md = title + "\n\n" + body.strip() + "\n"
             if missing:
@@ -1708,7 +1928,7 @@ class DailyService:
             self.db.event("info", "每日综合汇总：%s（%d 个模块%s%s）" % (
                 label, len(good), "，缺：" + "、".join(missing) if missing else "",
                 "，邮件已发送" if delivery and delivery.get("ok") else ""))
-            self._set_progress(running=False, step=4, text="已完成", finished_at=iso_bj())
+            self._set_progress(running=False, step=len(KINDS) + 1, text="已完成", finished_at=iso_bj())
             return {"ok": True, "period": per, "start": start.isoformat(), "end": end.isoformat(),
                     "label": label, "results": results, "path": path, "markdown": md,
                     "missing": missing,
@@ -1727,7 +1947,14 @@ class DailyService:
             md_to_html(md), _html.escape(DISCLAIMER_MD.strip("*")))
 
     def mail_preview(self, mode: str = "day", period: str | None = None) -> dict:
-        """读最近一份「每日综合 / 每日综合汇总」Markdown，返回与真实邮件一致的 HTML。"""
+        """读最近一份「每日综合 / 每日综合汇总 / 黄金快报」并返回与真实邮件一致的 HTML。"""
+        if mode == "flash":
+            report = self.db.latest_report("flash")
+            if not report:
+                return {"ok": False, "message": "还没有生成过黄金快报邮件，先生成一次再来预览"}
+            return {"ok": True, "mode": "flash", "path": "", "report_id": report.get("id"),
+                    "subject": report.get("subject") or "黄金快报",
+                    "html": report.get("html") or "", "markdown": report.get("text_body") or ""}
         cfg = self.cfg.get()
         if mode == "digest":
             root = os.path.join(self.doc_root(), "每日综合汇总")
@@ -1796,16 +2023,29 @@ class DailyService:
                     lines.append("【%s】" % lb)
                     lines += ["- %s%s" % (r["title"], "：%s" % r["summary"][:90] if r.get("summary") else "")
                               for r in part[:8]]
+        elif kind == "stock":
+            market_cn = {"cn": "A 股", "hk": "港股", "us": "美股", "jp": "日经", "eu": "欧洲", "global": "全球"}
+            for mid, lb in market_cn.items():
+                part = [r for r in rows if (r.get("market") or "global") == mid]
+                if part:
+                    lines.append("【%s】" % lb)
+                    lines += ["- %s（%s）%s" % (r.get("title") or "", r.get("source") or "—",
+                                                "：%s" % r["summary"][:80] if r.get("summary") else "")
+                              for r in part[:8]]
+            s_lines = _stock_signal_lines(sig)
+            if s_lines:
+                lines += ["【当日股市研判】"] + s_lines
         else:
             lines += ["- [%s] %s%s" % (r.get("source") or "—", r.get("title") or "",
                                        "：%s" % r["summary"][:80] if r.get("summary") else "")
                       for r in rows[:40]]
             s = _signal_lines(sig)
             if s:
-                lines += ["【当日 AI 研判（来自资讯与 AI 研判页）】"] + s
+                lines += ["【当日 AI 研判（来自每日黄金）】"] + s
         if not lines:
             return {"available": False, "reason": "当日没有可归纳的条目", "text": ""}
-        system = {"news": NEWS_DAY_SYSTEM, "mil": MIL_DAY_SYSTEM}.get(kind, BRIEF_DAY_SYSTEM)
+        system = {"news": NEWS_DAY_SYSTEM, "mil": MIL_DAY_SYSTEM,
+                  "stock": STOCK_DAY_SYSTEM}.get(kind, BRIEF_DAY_SYSTEM)
         user = "日期：%s（%s）\n\n材料：\n%s" % (day, _weekday(day), "\n".join(lines))
         r = self.ai.summarize(system, user, 1400, force, daily=True)
         if not r.get("ok"):
@@ -1965,7 +2205,7 @@ class DailyService:
                    today: date | None = None, rng: tuple | None = None) -> dict:
         """周期汇总。period 指定时只做这一个周期；否则对「已到期的周期」逐个汇总，
         force 时对全部已勾选周期各做一次。各周期各出各的文档、各记各的汇总记录。
-        rng=(start,end) 时直接使用这个区间（每日综合用它统一三个模块的区间）。"""
+        rng=(start,end) 时直接使用这个区间（每日综合用它统一四个模块的区间）。"""
         if kind not in KINDS:
             return {"ok": False, "message": "未知类型"}
         with self.lock:
@@ -2021,7 +2261,9 @@ class DailyService:
         tid = self.db.start_task("digest:" + kind, trigger)
         try:
             pieces = self._digest_pieces(kind, days)
-            ai = self._ai_digest(pieces, force, MIL_DIGEST_SYSTEM if kind == "mil" else DIGEST_SYSTEM) if pieces else \
+            ai = self._ai_digest(pieces, force,
+                                 STOCK_DIGEST_SYSTEM if kind == "stock" else
+                                 (MIL_DIGEST_SYSTEM if kind == "mil" else DIGEST_SYSTEM)) if pieces else \
                 {"available": False, "reason": "区间内没有可归纳的内容", "text": ""}
             fallback = ""
             if not ai.get("available"):
@@ -2078,6 +2320,15 @@ class DailyService:
                 rows = self.db.daily_items(d["day"], "mil", None, 12)
                 if rows:
                     pieces.append("【%s】\n%s" % (d["day"], "\n".join("- " + r["title"] for r in rows)))
+            elif kind == "stock":
+                s = (d.get("summary_md") or "").strip()
+                if s:
+                    pieces.append("【%s】\n%s" % (d["day"], s))
+                    continue
+                rows = self.db.stock_news_of_day(d["day"], 12)
+                if rows:
+                    pieces.append("【%s】\n%s" % (d["day"], "\n".join(
+                        "- %s（%s）" % (r.get("title") or "", r.get("source") or "") for r in rows)))
             else:
                 s = (d.get("summary_md") or "").strip()
                 if s:
@@ -2146,6 +2397,8 @@ class DailyService:
             rows = self.db.daily_items(today, "news", None, 400)
         elif kind == "mil":
             rows = self.db.daily_items(today, "mil", None, 300)
+        elif kind == "stock":
+            rows = self.db.stock_news_of_day(today, max(1, min(200, int(sec.get("max_items") or 40))))
         else:
             rows = self.db.news_of_day(today, max(1, min(200, int(sec.get("max_items") or 40))))
         # 每条挂上正文缓存状态，界面据此决定点标题是看本机全文还是提示打开原文

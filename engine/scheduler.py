@@ -26,10 +26,8 @@ class Scheduler:
         self.thread = None
         self.last_collect = 0.0
         self.last_cfg_mtime = 0.0
-        self.last_alert_at = ""
         self.next_push = ""
         self._daily_fails = {}        # 时点 key → 已失败次数（只自动重试一次）
-        self._alert_last = {}         # 提醒规则 id → 上次命中时间
         self._catchup_thread = None
         self.current_job = ""           # 当前正在写的文档任务（任务中心展示）
         self._daily_busy = threading.Event()   # 日报/汇总/补生成互斥，避免并发写同一批文档
@@ -81,16 +79,16 @@ class Scheduler:
             per = "/".join(DIGEST_PERIOD_CN.get(p, p) for p in digest_periods(plan)) or "周/月"
             jobs.append({"label": "每日内容", "kind": "daily_all",
                          "time": plan.get("time") or "20:30",
-                         "desc": "生成每日新闻、每日资讯、每日军事新闻三份文档，并合成发送合并邮件"})
+                         "desc": "生成每日新闻、每日黄金、每日股市、每日军事新闻四份文档，并合成发送合并邮件"})
             jobs.append({"label": "每日综合汇总", "kind": "digest_all",
                          "time": plan.get("digest_time") or "21:30",
                          "desc": "按%s周期生成综合汇总文档并发送邮件" % per})
         else:
-            for kind in ("news", "brief", "mil"):
-                sec = cfg.get({"news": "daily", "brief": "brief", "mil": "mil"}.get(kind, kind)) or {}
+            for kind in ("news", "brief", "stock", "mil"):
+                sec = cfg.get({"news": "daily", "brief": "brief", "stock": "stock", "mil": "mil"}.get(kind, kind)) or {}
                 if sec.get("enabled"):
-                    jobs.append({"label": {"news": "每日新闻", "brief": "每日资讯",
-                                            "mil": "每日军事新闻"}[kind],
+                    jobs.append({"label": {"news": "每日新闻", "brief": "每日黄金",
+                                            "stock": "每日股市", "mil": "每日军事新闻"}[kind],
                                  "kind": kind, "time": sec.get("time") or "—",
                                  "desc": "生成该板块当日文档，并按周期生成汇总邮件"})
         # 即时数据只取一次，后面失败、最近执行、上次状态共用
@@ -99,9 +97,18 @@ class Scheduler:
         except Exception:
             recent = []
         try:
-            task_runs = self.db.recent_tasks(30)
+            # 价格轮询一天会产生大量记录，先排除再取最近任务，避免把真实任务挤出窗口
+            task_runs = self.db.recent_tasks(60, exclude_task="pipeline:prices")
         except Exception:
             task_runs = []
+        try:
+            price_poll_count = len(self.db.recent_tasks(60, only_task="pipeline:prices"))
+        except Exception:
+            price_poll_count = 0
+        try:
+            recent_mails = self.db.recent_mails(60)
+        except Exception:
+            recent_mails = []
         try:
             failed_tasks_raw = self.db.failed_tasks(100)
         except Exception:
@@ -168,9 +175,11 @@ class Scheduler:
         # 失败记录：任务运行错误 + 时点重试仍失败，保留原始原因
         def task_label(name):
             n = str(name or "")
-            mapping = {"daily:news": "每日新闻文档", "daily:brief": "每日资讯文档",
+            mapping = {"daily:news": "每日新闻文档", "daily:brief": "每日黄金文档",
+                       "daily:stock": "每日股市文档",
                        "daily:mil": "每日军事新闻文档", "daily:all": "每日内容",
-                       "digest:news": "每日新闻汇总", "digest:brief": "每日资讯汇总",
+                       "digest:news": "每日新闻汇总", "digest:brief": "每日黄金汇总",
+                       "digest:stock": "每日股市汇总",
                        "digest:mil": "每日军事新闻汇总", "digest:all": "每日综合汇总",
                        "pipeline:prices": "价格采集",
                        "pipeline:news": "资讯采集",
@@ -182,7 +191,7 @@ class Scheduler:
         def slot_label(key):
             k = str(key or "")
             if k.startswith("daily|all|"):
-                return "每日内容（三份文档）"
+                return "每日内容（四份文档）"
             if k.startswith("digest|all|"):
                 return "每日综合汇总（时点）"
             if k.startswith("catchup|"):
@@ -223,7 +232,8 @@ class Scheduler:
                 "paused": self.is_paused(), "pause_reason": self.pause_reason,
                 "current_job": self.current_job or "",
                 "next": next_runs, "upcoming": upcoming, "next_push": self._next_push(cfg),
-                "recent_slots": recent, "recent_tasks": task_runs,
+                "recent_slots": recent, "recent_tasks": task_runs, "recent_mails": recent_mails,
+                "price_poll_count": price_poll_count,
                 "failures": failures, "fails": dict(self._daily_fails),
                 "now": now.strftime("%Y-%m-%d %H:%M:%S")}
 
@@ -339,7 +349,6 @@ class Scheduler:
             self.last_collect = time.time()
             try:
                 r = self.pipeline.run(kind="prices", trigger="scheduled", send_mail=False)
-                self._check_alert(cfg, r)
             except Exception as e:
                 self.log.warning("定时采集失败：%s", str(e)[:160])
         if self.is_paused():
@@ -416,15 +425,15 @@ class Scheduler:
         if plan.get("enabled"):
             if self._due_today("daily|all|%s" % today, plan.get("time"), now):
                 pending.append((("day_all",), "daily|all|%s" % today))
-            # 统一汇总：三个模块共用一套周期与时间；任意一个模块到期就整封汇总一起做
+            # 统一汇总：四个模块共用一套周期与时间；任意一个模块到期就整封汇总一起做
             due = {p for p, _ in self.daily.due_periods_all(plan, now.date())}
             for per in digest_periods(plan):
                 key = "digest|all|%s|%s" % (per, today)
                 if per in due and self._due_today(key, plan.get("digest_time"), now):
                     pending.append((("digest_all", per), key))
         else:
-            # 兼容：老配置里 daily_all 被关掉时，退回三个模块各自调度（不再发合并邮件）
-            for kind in ("news", "brief", "mil"):
+            # 兼容：老配置里 daily_all 被关掉时，退回四个模块各自调度（不再发合并邮件）
+            for kind in ("news", "brief", "stock", "mil"):
                 sec = cfg.get(SECTION.get(kind, kind)) or {}
                 if not sec.get("enabled"):
                     continue
@@ -451,22 +460,23 @@ class Scheduler:
                         break
                     self.db.mark_slot_fired(key, "running")
                     if job[0] == "day_all":
-                        self.current_job = "每日内容（三份文档）"
+                        self.current_job = "每日内容（四份文档）"
                     elif job[0] == "digest_all":
                         self.current_job = "每日综合汇总（%s）" % DIGEST_PERIOD_CN.get(job[1], job[1])
                     elif job[0] == "day":
-                        self.current_job = "%s文档" % {"news": "每日新闻", "brief": "每日资讯",
-                                                        "mil": "每日军事新闻"}.get(job[1], job[1])
+                        self.current_job = "%s文档" % {"news": "每日新闻", "brief": "每日黄金",
+                                                        "stock": "每日股市", "mil": "每日军事新闻"}.get(job[1], job[1])
                     else:
                         self.current_job = "%s%s汇总" % (
-                            {"news": "每日新闻", "brief": "每日资讯", "mil": "每日军事新闻"}.get(job[1], job[1]),
+                            {"news": "每日新闻", "brief": "每日黄金", "stock": "每日股市",
+                             "mil": "每日军事新闻"}.get(job[1], job[1]),
                             DIGEST_PERIOD_CN.get(job[2], job[2]))
                     try:
                         if job[0] == "day_all":
                             r = self.daily.run_all_day(trigger="scheduled")
                             if not r.get("ok"):
                                 raise RuntimeError("有日报生成失败")
-                            self._notify("每日内容已生成", "%d/3 份文档%s" % (
+                            self._notify("每日内容已生成", "%d/4 份文档%s" % (
                                 sum(1 for x in (r.get("results") or {}).values() if x.get("ok")),
                                 "，合并邮件已发送" if (r.get("delivery") or {}).get("ok") else ""))
                         elif job[0] == "digest_all":
@@ -485,7 +495,8 @@ class Scheduler:
                             r = self.daily.run_digest(kind, trigger="scheduled", period=per)
                             if r.get("not_due"):
                                 self.db.event("info", "%s 的%s汇总未到期，本次不生成" % (
-                                    {"news": "每日新闻", "brief": "每日资讯", "mil": "每日军事新闻"}.get(kind, kind),
+                                    {"news": "每日新闻", "brief": "每日黄金", "stock": "每日股市",
+                                     "mil": "每日军事新闻"}.get(kind, kind),
                                     DIGEST_PERIOD_CN.get(per, per)))
                         self.db.mark_slot_fired(key, "done")
                         self._daily_fails.pop(key, None)
@@ -521,54 +532,3 @@ class Scheduler:
         t = now.replace(hour=int(hhmm[:2]), minute=int(hhmm[3:]), second=0, microsecond=0)
         return now >= t
 
-    def _check_alert(self, cfg, run_result: dict):
-        """日内异动 + 用户自定义到价/涨跌幅/MA20 规则：同一轮只发一封提醒。"""
-        if not run_result or not run_result.get("ok"):
-            return
-        prices = run_result.get("snapshot", {}).get("prices", []) or []
-        now = now_bj()
-        hit_msgs = []
-        threshold = float(cfg.get("alert", {}).get("intraday_pct", 2.0))
-        intraday = None
-        for p in prices:
-            if p.get("symbol") in ("XAU/USD", "Au99.99") and p.get("change_pct") is not None:
-                if abs(float(p["change_pct"])) >= threshold and p.get("quality_flag") == "ok":
-                    intraday = p
-                    break
-        if intraday:
-            hit_msgs.append("异动：%s 较本端上一快照 %s%%（盘中瞬时波动，非趋势确认）" % (
-                intraday["symbol"], intraday["change_pct"]))
-        al = cfg.get("alerts") or {}
-        if al.get("enabled", True):
-            from .alerts import evaluate
-            cooldown = float(al.get("cooldown_hours", 12) or 0) * 3600
-            for h in evaluate(cfg, self.db, prices):
-                rid = str(h["rule"].get("id") or h["rule"].get("type"))
-                last = self._alert_last.get(rid)
-                if last and cooldown > 0 and (now - last).total_seconds() < cooldown:
-                    continue
-                self._alert_last[rid] = now
-                hit_msgs.append("提醒：%s" % h["text"])
-        if not hit_msgs:
-            return
-        # 异动沿用原来的 2 小时总冷却；纯自定义提醒按每条规则自己的冷却
-        if intraday and self.last_alert_at:
-            try:
-                prev = datetime.fromisoformat(self.last_alert_at)
-                if (now - prev).total_seconds() < 7200:
-                    return
-            except ValueError:
-                pass
-        if self._in_quiet(cfg, now.strftime("%H:%M")):
-            return
-        if self._over_daily_limit(cfg):
-            return
-        self.last_alert_at = iso_bj()
-        for m in hit_msgs:
-            self.db.event("warn", m)
-        self._notify("金价提醒", "；".join(hit_msgs))
-        if al.get("send_mail", True):
-            try:
-                self.pipeline.run(kind="flash", trigger="scheduled", send_mail=True)
-            except Exception as e:
-                self.log.warning("提醒快报失败：%s", str(e)[:160])
