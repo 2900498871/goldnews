@@ -337,11 +337,12 @@ def _api():
 _WV = None             # pywebview.Window
 _WV_HOST = "edge"      # webview | edge
 _WV_RESTORE = None     # 最大化前的窗口矩形 (l, t, r, b)
-_SITE_WV = None        # 多平台中心内嵌官方页面的隐藏子窗口
+_SITE_WV = None        # 多平台中心内嵌官方页面的隐藏子窗口（按需创建，关闭即销毁）
 _SITE_OPEN = False
 _SITE_FULL = False     # 官方页面是否铺满内容区（隐藏左侧导航，顶栏保留）
 _SITE_LAST_GEOM = None # 最近一次应用的官方页面矩形，避免重复重排
 _SITE_TITLE = "日常小助手 · 官方页面"
+_SITE_LOCK = threading.Lock()
 _WV_ZOOM = False       # 自管的最大化状态
 _WV_ALLOW_CLOSE = False
 _TRAY_HINTED = False
@@ -456,9 +457,9 @@ def _site_reposition(resize: bool = False) -> None:
     _SITE_LAST_GEOM = geom
 
 
-def _site_watch() -> None:
+def _site_watch(win) -> None:
     """窗口拖动/最大化后，让内嵌官方页面跟住内容区。"""
-    while _SITE_WV is not None:
+    while _SITE_WV is win:
         if _SITE_OPEN:
             site = _site_hwnd()
             main = _wv_hwnd()
@@ -524,11 +525,45 @@ def _site_prepare_clip() -> None:
         pass
 
 
+def _create_site_window():
+    """按需创建一个隐藏的官方页面窗口。
+
+    不在启动时预建：WebView2 即使隐藏在后台也会常驻数百 MB。
+    由 HTTP 线程调用时 pywebview 会立即初始化窗口，因此可以在 webview.start 之后创建。
+    """
+    import webview
+    win = webview.create_window(
+        _SITE_TITLE, "about:blank", width=1200, height=820, hidden=True,
+        frameless=True, easy_drag=False, shadow=False, text_select=True,
+        zoomable=True, background_color="#FFFFFF")
+    if win is None:
+        raise RuntimeError("官方页面窗口创建失败")
+    for _ in range(30):
+        try:
+            if win.native and win.native.Handle:
+                return win
+        except Exception:
+            pass
+        time.sleep(0.1)
+    try:
+        win.destroy()
+    except Exception:
+        pass
+    raise RuntimeError("官方页面窗口句柄未就绪")
+
+
 def show_site_panel(url: str) -> dict:
     """把官方页面嵌进主窗口内容区；不产生任务栏窗口，不另建浏览器配置。"""
-    global _SITE_OPEN, _SITE_FULL
+    global _SITE_OPEN, _SITE_FULL, _SITE_WV
     if _SITE_WV is None:
-        return {"ok": False, "message": "当前版本没有可用的 WebView2，无法内嵌官方页面"}
+        with _SITE_LOCK:
+            if _SITE_WV is None:
+                try:
+                    _SITE_WV = _create_site_window()
+                    threading.Thread(target=_site_watch, args=(_SITE_WV,), daemon=True).start()
+                except Exception as e:
+                    _SITE_WV = None
+                    return {"ok": False, "message": "官方页面窗口创建失败：%s: %s" % (type(e).__name__, e)}
     main = _wv_hwnd()
     site = _site_hwnd()
     api = _api()
@@ -570,20 +605,28 @@ def show_site_panel(url: str) -> dict:
 
 
 def hide_site_panel() -> dict:
-    global _SITE_OPEN, _SITE_FULL, _SITE_LAST_GEOM
+    """关闭官方页面并销毁内嵌 WebView，释放浏览器进程与内存；下次打开再按需创建。"""
+    global _SITE_OPEN, _SITE_FULL, _SITE_LAST_GEOM, _SITE_WV
     _SITE_OPEN = False
     _SITE_FULL = False
     _SITE_LAST_GEOM = None
     _site_external_links_in_place(False)
-    site = _site_hwnd()
-    api = _api()
-    if site and api:
-        api.u32.ShowWindow(site, 0)          # SW_HIDE
-    if _SITE_WV is not None:
-        try:
-            _SITE_WV.hide()
-        except Exception:
-            pass
+    with _SITE_LOCK:
+        win = _SITE_WV
+        site = _site_hwnd()
+        api = _api()
+        if site and api:
+            api.u32.ShowWindow(site, 0)          # SW_HIDE
+        if win is not None:
+            _SITE_WV = None                     # 先置空，通知跟随线程退出
+            try:
+                win.destroy()
+            except Exception:
+                try:
+                    win.hide()
+                except Exception:
+                    pass
+                _SITE_WV = win
     return {"ok": True, "message": "已关闭官方页面"}
 
 
@@ -868,19 +911,10 @@ def open_webview_window(url: str, title: str, width: int = 1440, height: int = 9
     except Exception:
         pass
     print("已打开 WebView2 无边框窗口：%s" % url, flush=True)
-    # 多平台中心的官方页面预先建好并隐藏，点击平台时再挂到主窗口内容区。
-    # 与主窗口同一个 webview.start(storage_path=...)，所以直接复用设置页登录 Cookie。
-    try:
-        _SITE_WV = webview.create_window(
-            _SITE_TITLE, "about:blank", width=1200, height=820, hidden=True,
-            frameless=True, easy_drag=False, shadow=False, text_select=True,
-            zoomable=True, background_color="#FFFFFF")
-        _SITE_OPEN = False
-        threading.Thread(target=_site_watch, daemon=True).start()
-        print("已准备多平台中心官方页面内嵌窗口", flush=True)
-    except Exception as e:
-        _SITE_WV = None
-        print("多平台中心内嵌窗口创建失败：%s: %s" % (type(e).__name__, e), flush=True)
+    # 多平台中心的官方页面不预建：首次点击平台时再创建，关闭时销毁，
+    # 避免后台常驻一个隐藏 WebView2 占用内存。Cookie 仍复用同一 storage_path。
+    _SITE_WV = None
+    _SITE_OPEN = False
     webview.start(debug=False, private_mode=False, storage_path=storage, icon=icon_path)
     _SITE_WV = None
     _SITE_OPEN = False
