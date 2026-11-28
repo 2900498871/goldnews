@@ -448,6 +448,8 @@
     douyin: { name: '抖音', label: '打开 抖音' }
   };
   var MS_BUSY = false, MS_OPEN = false, MS_SITE = '', MS_FULL = false;
+  /* 工具中心的联网工具复用同一个 WebView2 内嵌窗口，但顶栏文案和状态独立 */
+  var TOOL_OPEN = false, TOOL_FULL = false, TOOL_BUSY = false;
   function msButtons(key) {
     return document.querySelectorAll('[data-ms-btn="' + key + '"]');
   }
@@ -459,15 +461,30 @@
       btns[i].textContent = busy ? '打开中…' : meta.label;
     }
   }
-  function setMsPanelOpen(open) {
-    MS_OPEN = !!open;
+  function paintPanelButtons() {
     var close = $('msCloseBtn');
     var full = $('msFullBtn');
+    var open = MS_OPEN || TOOL_OPEN;
     if (close) close.style.display = open ? '' : 'none';
     if (full) {
       full.style.display = open ? '' : 'none';
-      full.textContent = MS_FULL ? '应用还原' : '应用全屏';
+      if (TOOL_OPEN) {
+        full.textContent = TOOL_FULL ? '工具还原' : '工具全屏';
+        if (close) close.textContent = '关闭工具页面';
+      } else {
+        full.textContent = MS_FULL ? '应用还原' : '应用全屏';
+        if (close) close.textContent = '关闭官方页面';
+      }
     }
+  }
+  function setMsPanelOpen(open) {
+    MS_OPEN = !!open;
+    paintPanelButtons();
+  }
+  function setToolPanelOpen(open) {
+    TOOL_OPEN = !!open;
+    if (!open) TOOL_FULL = false;
+    paintPanelButtons();
   }
   function toggleMultiSiteFull() {
     if (!MS_OPEN || MS_BUSY) return;
@@ -486,6 +503,28 @@
       toast('切换官方应用全屏失败');
       MS_BUSY = false;
     });
+  }
+  function toggleToolFull() {
+    if (!TOOL_OPEN || TOOL_BUSY) return;
+    var next = !TOOL_FULL;
+    TOOL_BUSY = true;
+    api('/api/tools/fullscreen', 'POST', { on: next }).then(function (r) {
+      var d = (r && r.data) || {};
+      if (d.ok === false) {
+        toast(d.message || '切换工具页面全屏失败');
+      } else {
+        TOOL_FULL = next;
+        paintPanelButtons();
+      }
+      TOOL_BUSY = false;
+    }).catch(function () {
+      toast('切换工具页面全屏失败');
+      TOOL_BUSY = false;
+    });
+  }
+  function toggleActivePanelFull() {
+    if (TOOL_OPEN) return toggleToolFull();
+    return toggleMultiSiteFull();
   }
   function openMultiSite(key) {
     var meta = MS_META[key];
@@ -519,11 +558,32 @@
     MS_FULL = false;
     setMsPanelOpen(false);
   }
+  function closeToolPanel() {
+    if (TOOL_BUSY) return;
+    api('/api/tools/hide', 'POST', {}).then(function (r) {
+      var d = (r && r.data) || {};
+      if (d.ok === false) toast(d.message || '关闭工具页面失败');
+    }).catch(function () {});
+    TOOL_FULL = false;
+    setToolPanelOpen(false);
+  }
+  function closeActivePanel() {
+    if (TOOL_OPEN) return closeToolPanel();
+    return closeMultiSitePanel();
+  }
   window.openMultiSite = openMultiSite;
   window.closeMultiSitePanel = closeMultiSitePanel;
   window.toggleMultiSiteFull = toggleMultiSiteFull;
+  window.closeToolPanel = closeToolPanel;
+  window.closeActivePanel = closeActivePanel;
+  window.toggleActivePanelFull = toggleActivePanelFull;
+  window.gdSetToolPanelOpen = setToolPanelOpen;
+  window.gdToolPanelOpen = function () { return TOOL_OPEN; };
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape' && MS_OPEN) closeMultiSitePanel();
+    if (e.key === 'Escape') {
+      if (TOOL_OPEN) closeToolPanel();
+      else if (MS_OPEN) closeMultiSitePanel();
+    }
   });
   function go(page) {
     if (page === 'home' || page === 'dashboard') page = 'cockpit';
@@ -532,6 +592,7 @@
     var toGold = false;
     if (page === 'insight') { page = 'daily'; toGold = true; }
     if (MS_OPEN) closeMultiSitePanel();
+    if (TOOL_OPEN) closeToolPanel();
     document.body.classList.toggle('is-cockpit', page === 'cockpit');
     var pages = document.querySelectorAll('.page');
     for (var i = 0; i < pages.length; i++) {
@@ -548,6 +609,8 @@
     if (page === 'settings') { loadConfig(); loadPlatforms(); startPlatformPoll(); startSyncPoll(); }
     else { stopPlatformPoll(); stopSyncPoll(); }
     if (page === 'tasks') loadScheduler();
+    if (page === 'tools' && window.ToolsCenter) window.ToolsCenter.enter();
+    if (page !== 'tools' && window.ToolsCenter) window.ToolsCenter.leave();
     if (page === 'history') loadHistoryRuns();
     if (page === 'daily') { if (toGold) setDailyKind('brief'); else loadDaily(); }
     if (page === 'stocks') { loadStocks(); loadStockChart(); loadStockInsight(); startStockPoll(); }

@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>日常小助手</title>
 <link rel="stylesheet" href="/ui/style.css?v=20261128cockpit10">
+<link rel="stylesheet" href="/ui/tools.css?v=20261128tools1">
 </head>
 <body class="kind-desktop">
 <div class="app">
@@ -17,8 +18,8 @@
       <span class="chip line" id="statusChip">连接中</span>
       <button class="btn sm pri" onclick="quickFetch('fetch_and_analyze')">一键获取</button>
       <button class="btn sm" onclick="runSelfcheck()">自检</button>
-      <button class="btn sm" id="msFullBtn" style="display:none" onclick="toggleMultiSiteFull()">应用全屏</button>
-      <button class="btn sm" id="msCloseBtn" style="display:none" onclick="closeMultiSitePanel()">关闭官方页面</button>
+      <button class="btn sm" id="msFullBtn" style="display:none" onclick="toggleActivePanelFull()">应用全屏</button>
+      <button class="btn sm" id="msCloseBtn" style="display:none" onclick="closeActivePanel()">关闭官方页面</button>
       <button class="btn sm" id="quitBtn" onclick="quitApp()">退出</button>
       <div class="winctrls" id="winCtrls">
         <button class="winbtn" id="winTray" title="收进托盘（双击托盘图标恢复）" onclick="hideToTray()">▾</button>
@@ -38,6 +39,7 @@
       <button class="nav" data-page="daily" onclick="go('daily')"><span>▤</span>每日新闻</button>
       <button class="nav" data-page="history" onclick="go('history')"><span>◷</span>时段新闻研判</button>
       <button class="nav" data-page="multisite" onclick="go('multisite')"><span>▥</span>多平台中心</button>
+      <button class="nav" data-page="tools" onclick="go('tools')"><span>⚒</span>工具中心</button>
       <button class="nav" data-page="tasks" onclick="go('tasks')"><span>☷</span>任务中心</button>
       <button class="nav" data-page="settings" onclick="go('settings')"><span>⚙</span>设置</button>
       <div class="side-foot">
@@ -381,7 +383,33 @@
         </div>
       </section>
 
-      <!-- 5.7 任务中心 -->
+      <!-- 5.7 工具中心 -->
+      <section class="page tools-page" id="page-tools">
+        <div class="phead">
+          <div><h2>工具中心</h2><p>合并重复 · 按用途分类 · 高频优先 · 本机离线与联网内嵌统一入口</p></div>
+          <div class="acts" id="tcMeta"><span class="tag blue">60 个标准工具</span><span class="tag line">11 类</span><span class="tag line">50 个本机工具</span></div>
+        </div>
+
+        <div class="tc-search card">
+          <div class="tc-find"><span class="ico">⌕</span><input id="tcSearch" autocomplete="off" placeholder="搜索工具、别名或关键词，例如 JSON / 时间戳 / 图片压缩"><kbd>Ctrl K</kbd></div>
+          <div class="tc-filters" id="tcFilters">
+            <button class="tc-filter on" data-tc-filter="all">全部</button>
+            <button class="tc-filter" data-tc-filter="local">仅本机</button>
+            <button class="tc-filter" data-tc-filter="web">仅联网</button>
+            <button class="tc-filter" data-tc-filter="fav">☆ 收藏</button>
+          </div>
+        </div>
+        <div class="tc-recent" id="tcRecent"></div>
+
+        <div class="tc-sec-head"><h3>常用</h3><span>收藏与最近使用 · 最多 12 条</span></div>
+        <div class="tc-quick" id="tcQuick"></div>
+
+        <div id="tcCats"></div>
+        <div class="tc-more" id="tcMore"></div>
+        <div class="tc-foot"><span><b>来源索引</b>：小小工具箱 · Your Online Tools · 工具哇 · 查询网；同名工具已合并。</span><span>本机 50 · 联网 10 · 联网工具断网不可用</span></div>
+      </section>
+
+      <!-- 5.8 任务中心 -->
       <section class="page" id="page-tasks">
         <div class="phead"><div><h2>任务中心</h2><p id="taskSub">定时任务、即将执行与失败记录 · 调度器每 15 秒检查一次</p></div>
           <div class="acts">
@@ -776,6 +804,19 @@
   </div>
 </div>
 
+<div class="tc-modal-mask" id="toolPanel" style="display:none">
+  <div class="tc-modal" role="dialog" aria-modal="true" aria-labelledby="toolTitle">
+    <div class="tc-modal-head">
+      <div class="tc-modal-ico" id="toolIcon">Aa</div>
+      <div class="tc-modal-title"><h3 id="toolTitle">工具</h3><p id="toolDesc">本机处理 · 不上传内容</p></div>
+      <span class="tag down" id="toolMode">本机</span>
+      <button class="tc-modal-close" title="关闭" onclick="ToolsCenter.closeLocal()">✕</button>
+    </div>
+    <div class="tc-modal-body" id="toolBody"></div>
+    <div class="tc-modal-foot" id="toolFoot"></div>
+  </div>
+</div>
+
 <div class="modal-mask" id="taskModal">
   <div class="modal wide"><h3 id="tdTitle">任务详情</h3>
     <div class="btnrow" style="margin-bottom:8px"><span class="tag" id="tdStatus">—</span>
@@ -816,6 +857,7 @@
 
 <script>window.__GD_TOKEN__ = "__GD_TOKEN__";</script>
 <script src="/ui/app.js?v=20261128cockpit5"></script>
+<script src="/ui/tools.js?v=20261128tools1"></script>
 </body>
 </html>
 

@@ -278,6 +278,9 @@ def make_handler(inst: Instance):
                 if p == "/api/multisite/sites":
                     from engine.multisite import sites as multisite_sites
                     return _json(self, multisite_sites())
+                if p == "/api/tools/catalog":
+                    from engine.tools import catalog as tools_catalog
+                    return _json(self, {"ok": True, "catalog": tools_catalog(inst.ui_dir)})
                 if p == "/api/selfcheck":
                     return _json(self, selfcheck(inst.cfg, inst.db, inst.pipeline))
                 if p == "/api/report":
@@ -320,7 +323,7 @@ def make_handler(inst: Instance):
                 return self._deny_token()
             try:
                 # 仅允许本机调用：给无控制台的 exe 提供干净退出入口；平台登录和多平台内容只在本机
-                if p in ("/api/shutdown", "/api/window") or p.startswith("/api/platforms/") or p.startswith("/api/multisite/") or p.startswith("/api/sync/"):
+                if p in ("/api/shutdown", "/api/window") or p.startswith("/api/platforms/") or p.startswith("/api/multisite/") or p.startswith("/api/tools/") or p.startswith("/api/sync/"):
                     if self.client_address[0] not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
                         return _json(self, {"ok": False, "message": "仅允许本机操作"}, 403)
                     origin = self.headers.get("Origin") or ""
@@ -389,6 +392,18 @@ def make_handler(inst: Instance):
                 if p == "/api/multisite/fullscreen":
                     from engine.multisite import fullscreen as multisite_fullscreen
                     return _json(self, multisite_fullscreen(bool(body.get("on"))))
+                if p == "/api/tools/catalog":
+                    from engine.tools import catalog as tools_catalog
+                    return _json(self, {"ok": True, "catalog": tools_catalog(inst.ui_dir)})
+                if p == "/api/tools/open":
+                    from engine.tools import show as tools_show
+                    return _json(self, tools_show(inst.ui_dir, str(body.get("id") or "")))
+                if p == "/api/tools/hide":
+                    from engine.tools import hide as tools_hide
+                    return _json(self, tools_hide())
+                if p == "/api/tools/fullscreen":
+                    from engine.tools import fullscreen as tools_fullscreen
+                    return _json(self, tools_fullscreen(bool(body.get("on"))))
                 if p == "/api/window":
                     if os.name != "nt":
                         return _json(self, {"ok": False, "message": "仅 Windows 桌面端支持窗口控制"})

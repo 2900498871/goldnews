@@ -1,0 +1,424 @@
+{
+  "version": "1.4",
+  "updated": "2026-11-28",
+  "total": 60,
+  "local": 50,
+  "web": 10,
+  "categories": [
+    { "key": "text", "name": "文本处理", "why": "复制粘贴、统计、对比，日常最高频", "order": 1, "open": true },
+    { "key": "calc", "name": "计算与换算", "why": "单位、进制、颜色、房贷，随时会用", "order": 2, "open": true },
+    { "key": "date", "name": "日期与时间", "why": "时间戳、日期差、农历，办公常用", "order": 3, "open": true },
+    { "key": "media", "name": "图片与 PDF", "why": "压缩、编辑、水印、PDF，办公高频", "order": 4, "open": true },
+    { "key": "code", "name": "编码与安全", "why": "Base64、Hash、JWT、加密", "order": 5, "open": false },
+    { "key": "dev", "name": "数据与开发", "why": "JSON、正则、格式化、Cron", "order": 6, "open": false },
+    { "key": "query", "name": "查询与生活", "why": "号码、证件、天气、快递、油价", "order": 7, "open": false },
+    { "key": "lang", "name": "中文与语言", "why": "简繁、拼音、数字转英文、翻译", "order": 8, "open": false },
+    { "key": "net", "name": "网络与站长", "why": "状态码、子网、Ping、DNS、测速", "order": 9, "open": false },
+    { "key": "av", "name": "音视频与设备", "why": "本批不保留重依赖能力", "order": 10, "open": false },
+    { "key": "fun", "name": "娱乐与趣味", "why": "一个轻量决策入口", "order": 11, "open": false }
+  ],
+  "tools": [
+    {
+      "id": "text-stats", "name": "文本统计", "cat": "text", "offline": true, "priority": "P0",
+      "desc": "字符 · 汉字 · 词频 · 行数", "icon": "Aa", "tone": "gold",
+      "aliases": ["字数统计", "字符统计", "词频统计", "word count", "文章排版统计"],
+      "placeholder": "粘贴需要统计的文本…",
+      "action": "统计"
+    },
+    {
+      "id": "text-organize", "name": "文本整理", "cat": "text", "offline": true, "priority": "P0",
+      "desc": "去重 · 排序 · 加序号 · 去空行", "icon": "≡", "tone": "blue",
+      "aliases": ["文本去重", "文本排序", "加序号", "去空行", "merge", "deduplication"],
+      "placeholder": "每行一条内容…",
+      "action": "整理"
+    },
+    {
+      "id": "text-diff", "name": "文本对比", "cat": "text", "offline": true, "priority": "P0",
+      "desc": "行级 / 字符级 · 忽略空白", "icon": "±", "tone": "green",
+      "aliases": ["文本差异", "diff", "代码对比", "text diff"],
+      "placeholder": "左右各放一段文本…",
+      "action": "对比"
+    },
+    {
+      "id": "text-case", "name": "大小写与命名", "cat": "text", "offline": true, "priority": "P0",
+      "desc": "大写 · 驼峰 · 下划线 · 短横线", "icon": "Aa", "tone": "violet",
+      "aliases": ["大小写转换", "驼峰命名", "下划线命名", "case convert", "naming converter"],
+      "placeholder": "输入英文单词或变量名…",
+      "action": "转换"
+    },
+    {
+      "id": "markdown", "name": "Markdown 工具", "cat": "text", "offline": true, "priority": "P1",
+      "desc": "编辑 · 预览 · 导出 HTML", "icon": "M↓", "tone": "blue",
+      "aliases": ["markdown editor", "md 预览", "markdown 排版"],
+      "placeholder": "# 标题\n\n在这里写 Markdown…",
+      "action": "预览"
+    },
+    {
+      "id": "text-replace", "name": "文本替换/提取", "cat": "text", "offline": true, "priority": "P1",
+      "desc": "普通替换 · 正则 · 批量提取", "icon": "⇄", "tone": "green",
+      "aliases": ["文本替换", "正则提取", "alt replacer", "text replace"],
+      "placeholder": "粘贴原文…",
+      "action": "执行"
+    },
+    {
+      "id": "text-typography", "name": "排版纠正", "cat": "text", "offline": true, "priority": "P1",
+      "desc": "中英空格 · 标点 · 空行清理", "icon": "¶", "tone": "gold",
+      "aliases": ["排版优化", "中英文空格", "标点修正", "text spacing"],
+      "placeholder": "粘贴需要整理的段落…",
+      "action": "纠正"
+    },
+
+    {
+      "id": "unit-convert", "name": "单位换算", "cat": "calc", "offline": true, "priority": "P0",
+      "desc": "长度 · 重量 · 温度 · 面积 · 体积", "icon": "↔", "tone": "green",
+      "aliases": ["单位转换", "长度换算", "重量换算", "温度换算", "unit converter"],
+      "action": "换算"
+    },
+    {
+      "id": "base-convert", "name": "进制转换", "cat": "calc", "offline": true, "priority": "P0",
+      "desc": "二 / 八 / 十 / 十六进制", "icon": "10", "tone": "blue",
+      "aliases": ["二进制转换", "十六进制", "radix", "base converter", "hex to dec"],
+      "action": "转换"
+    },
+    {
+      "id": "color-convert", "name": "颜色转换", "cat": "calc", "offline": true, "priority": "P0",
+      "desc": "HEX · RGB · HSL · 色块", "icon": "#", "tone": "gold",
+      "aliases": ["颜色格式", "hex rgb", "hsl", "color converter"],
+      "action": "转换"
+    },
+    {
+      "id": "body-metrics", "name": "身体指标", "cat": "calc", "offline": true, "priority": "P0",
+      "desc": "BMI · 体脂 · 基础代谢 · 热量", "icon": "BMI", "tone": "violet",
+      "aliases": ["BMI", "体脂率", "基础代谢", "每日热量", "bmi calculator"],
+      "action": "计算"
+    },
+    {
+      "id": "loan-calc", "name": "贷款计算", "cat": "calc", "offline": true, "priority": "P0",
+      "desc": "等额本息 · 等额本金 · 提前还款", "icon": "¥", "tone": "violet",
+      "aliases": ["房贷计算", "月供", "等额本息", "等额本金", "loan calculator"],
+      "action": "计算"
+    },
+    {
+      "id": "return-calc", "name": "收益计算", "cat": "calc", "offline": true, "priority": "P0",
+      "desc": "复利 · 存款利息 · ROI", "icon": "%", "tone": "green",
+      "aliases": ["复利计算", "利息计算", "投资回报率", "roi calc", "compound interest"],
+      "action": "计算"
+    },
+    {
+      "id": "storage-calc", "name": "存储容量计算", "cat": "calc", "offline": true, "priority": "P1",
+      "desc": "B / KB / MB / GB / TB 互转", "icon": "▣", "tone": "slate",
+      "aliases": ["容量换算", "字节换算", "byte convert", "存储单位"],
+      "action": "换算"
+    },
+    {
+      "id": "expression-calc", "name": "表达式/统计计算", "cat": "calc", "offline": true, "priority": "P1",
+      "desc": "四则表达式 · 均值 · 中位数", "icon": "∑", "tone": "blue",
+      "aliases": ["表达式计算", "统计计算", "平均值", "标准差", "free calc", "stats"],
+      "action": "计算"
+    },
+    {
+      "id": "percent-calc", "name": "百分比与折扣", "cat": "calc", "offline": true, "priority": "P1",
+      "desc": "占比 · 涨跌 · 折扣价", "icon": "％", "tone": "gold",
+      "aliases": ["百分比计算", "折扣计算", "涨跌幅", "优惠券计算", "coupons"],
+      "action": "计算"
+    },
+
+    {
+      "id": "timestamp", "name": "时间戳转换", "cat": "date", "offline": true, "priority": "P0",
+      "desc": "秒 / 毫秒 · 本地 / UTC · 批量", "icon": "⏱", "tone": "violet",
+      "aliases": ["unix 时间戳", "时间转换", "timestamp", "秒转日期", "毫秒转日期"],
+      "action": "转换"
+    },
+    {
+      "id": "date-calc", "name": "日期计算", "cat": "date", "offline": true, "priority": "P0",
+      "desc": "日期差 · 日期加减 · 工作日", "icon": "28", "tone": "blue",
+      "aliases": ["日期差", "日期加减", "工作日计算", "date calc", "workday calc"],
+      "action": "计算"
+    },
+    {
+      "id": "timezone", "name": "日历/时区", "cat": "date", "offline": true, "priority": "P1",
+      "desc": "世界时钟 · 时区换算", "icon": "◷", "tone": "green",
+      "aliases": ["世界时钟", "时区转换", "timezone", "world clock"],
+      "action": "换算"
+    },
+    {
+      "id": "lunar", "name": "农历/黄历", "cat": "date", "offline": true, "priority": "P1",
+      "desc": "农历 · 节气 · 宜忌", "icon": "历", "tone": "gold",
+      "aliases": ["农历转换", "黄历", "老黄历", "节气", "lunar calendar", "huangli"],
+      "action": "查询"
+    },
+    {
+      "id": "age-reminder", "name": "年龄与日期提醒", "cat": "date", "offline": true, "priority": "P1",
+      "desc": "周岁 · 下次生日 · 纪念日", "icon": "岁", "tone": "green",
+      "aliases": ["年龄计算", "生日倒数", "纪念日", "age calc", "anniversary"],
+      "action": "计算"
+    },
+
+    {
+      "id": "image-compress", "name": "图片压缩与转换", "cat": "media", "offline": true, "priority": "P0",
+      "desc": "压缩 · 格式 · 尺寸 · 指定大小", "icon": "▧", "tone": "slate",
+      "aliases": ["图片压缩", "图片格式转换", "改尺寸", "image compressor", "image convert", "image resize"],
+      "action": "处理"
+    },
+    {
+      "id": "image-edit", "name": "图片编辑", "cat": "media", "offline": true, "priority": "P0",
+      "desc": "裁剪 · 旋转 · 拼接 · 圆角 · 打码", "icon": "✂", "tone": "gold",
+      "aliases": ["图片裁剪", "图片旋转", "图片拼接", "马赛克", "image editor", "img crop", "img splice"],
+      "action": "处理"
+    },
+    {
+      "id": "image-watermark", "name": "图片水印", "cat": "media", "offline": true, "priority": "P0",
+      "desc": "文字 · 图片 · 平铺 · 透明度", "icon": "水", "tone": "blue",
+      "aliases": ["加水印", "图片水印", "平铺水印", "watermark"],
+      "action": "加水印"
+    },
+    {
+      "id": "image-privacy", "name": "图片隐私", "cat": "media", "offline": true, "priority": "P0",
+      "desc": "EXIF 查看 · GPS / 设备信息清除", "icon": "隐", "tone": "violet",
+      "aliases": ["EXIF", "图片信息", "清除定位", "图片隐私清理", "exif viewer", "privacy cleaner"],
+      "action": "查看并清理"
+    },
+    {
+      "id": "qr-barcode", "name": "二维码/条码", "cat": "media", "offline": true, "priority": "P0",
+      "desc": "生成 · 解码 · 批量生成", "icon": "▦", "tone": "green",
+      "aliases": ["二维码生成", "二维码解码", "条形码", "qrcode", "barcode", "qr decode"],
+      "action": "生成"
+    },
+    {
+      "id": "pdf-tools", "name": "PDF 工具", "cat": "media", "offline": true, "priority": "P0",
+      "desc": "合并 · 拆分 · 旋转 · 水印 · 转 PNG", "icon": "PDF", "tone": "gold",
+      "aliases": ["PDF合并", "PDF拆分", "PDF旋转", "PDF提取", "PDF转图片", "pdf merge", "pdf split", "pdf to png"],
+      "action": "处理"
+    },
+    {
+      "id": "image-rename", "name": "图片批量重命名", "cat": "media", "offline": true, "priority": "P1",
+      "desc": "前缀 · 序号 · 打包下载", "icon": "№", "tone": "blue",
+      "aliases": ["批量重命名", "图片改名", "文件重命名", "batch rename"],
+      "action": "重命名"
+    },
+    {
+      "id": "pdf-optimize", "name": "PDF 压缩与优化", "cat": "media", "offline": true, "priority": "P1",
+      "desc": "清理冗余 · 图片化压缩", "icon": "PDF", "tone": "slate",
+      "aliases": ["PDF压缩", "PDF优化", "减小PDF", "pdf compress", "pdf optimize"],
+      "action": "压缩"
+    },
+
+    {
+      "id": "base64", "name": "Base64", "cat": "code", "offline": true, "priority": "P0",
+      "desc": "文本 · 文件 · URL-safe", "icon": "64", "tone": "blue",
+      "aliases": ["base64 编码", "base64 解码", "base64 encode", "base64 decode"],
+      "placeholder": "输入文本或 Base64…",
+      "action": "编码"
+    },
+    {
+      "id": "url-tool", "name": "URL 工具", "cat": "code", "offline": true, "priority": "P0",
+      "desc": "编码 · 解码 · Query 解析", "icon": "⌁", "tone": "green",
+      "aliases": ["URL编码", "URL解码", "url encode", "url parser", "query 参数"],
+      "placeholder": "https://example.com/search?q=工具&page=1",
+      "action": "解析"
+    },
+    {
+      "id": "hash-tool", "name": "Hash 工具", "cat": "code", "offline": true, "priority": "P0",
+      "desc": "MD5 · SHA-1 · SHA-256 · SHA-512", "icon": "#H", "tone": "violet",
+      "aliases": ["MD5", "SHA1", "SHA256", "哈希", "hash generator", "hash calculator"],
+      "placeholder": "输入文本，或选择文件计算…",
+      "action": "计算"
+    },
+    {
+      "id": "jwt-tool", "name": "JWT 工具", "cat": "code", "offline": true, "priority": "P0",
+      "desc": "解码 Header / Payload · HS256 验签", "icon": "JWT", "tone": "slate",
+      "aliases": ["JWT解析", "JWT解码", "jwt decoder", "jwt parser"],
+      "placeholder": "粘贴 JWT…",
+      "action": "解码"
+    },
+    {
+      "id": "aes-tool", "name": "AES", "cat": "code", "offline": true, "priority": "P1",
+      "desc": "AES-GCM · 口令派生 · 本机加解密", "icon": "AES", "tone": "blue",
+      "aliases": ["AES加密", "AES解密", "对称加密", "aes encrypt", "aes decrypt"],
+      "placeholder": "输入明文或加密串…",
+      "action": "加密"
+    },
+    {
+      "id": "charset-tool", "name": "字符编码转换", "cat": "code", "offline": true, "priority": "P1",
+      "desc": "UTF-8 · GBK · 十六进制 · Unicode", "icon": "文", "tone": "gold",
+      "aliases": ["编码转换", "UTF8", "GBK", "unicode", "字符编码"],
+      "placeholder": "输入文本、十六进制或 Base64…",
+      "action": "转换"
+    },
+    {
+      "id": "password-tool", "name": "密码工具", "cat": "code", "offline": true, "priority": "P1",
+      "desc": "强随机密码 · 批量 · 强度提示", "icon": "钥", "tone": "green",
+      "aliases": ["密码生成", "随机密码", "password generator", "password gen"],
+      "action": "生成"
+    },
+    {
+      "id": "totp", "name": "2FA", "cat": "code", "offline": true, "priority": "P1",
+      "desc": "TOTP 6 / 8 位 · 30 秒刷新", "icon": "2FA", "tone": "violet",
+      "aliases": ["TOTP", "动态口令", "两步验证", "authenticator", "totp"],
+      "action": "生成"
+    },
+
+    {
+      "id": "json-tool", "name": "JSON 工具", "cat": "dev", "offline": true, "priority": "P0",
+      "desc": "格式化 · 校验 · 压缩 · 转义", "icon": "{ }", "tone": "blue",
+      "aliases": ["JSON格式化", "JSON校验", "JSON压缩", "json formatter", "json editor"],
+      "placeholder": "粘贴 JSON…",
+      "action": "格式化"
+    },
+    {
+      "id": "regex-tool", "name": "正则工具", "cat": "dev", "offline": true, "priority": "P0",
+      "desc": "测试 · 替换 · 捕获组", "icon": ".*", "tone": "green",
+      "aliases": ["正则表达式", "regex tester", "regex", "正则替换"],
+      "action": "测试"
+    },
+    {
+      "id": "id-gen", "name": "ID 生成", "cat": "dev", "offline": true, "priority": "P0",
+      "desc": "UUID v4 · 批量 · 格式选项", "icon": "ID", "tone": "violet",
+      "aliases": ["UUID", "uuid generator", "唯一ID", "GUID"],
+      "action": "生成"
+    },
+    {
+      "id": "data-convert", "name": "数据格式转换", "cat": "dev", "offline": true, "priority": "P1",
+      "desc": "JSON · YAML · CSV · XML", "icon": "⇆", "tone": "gold",
+      "aliases": ["JSON转YAML", "XML转JSON", "CSV转JSON", "json yaml toml", "xml2json", "json2xml"],
+      "placeholder": "粘贴 JSON / YAML / CSV / XML…",
+      "action": "转换"
+    },
+    {
+      "id": "code-format", "name": "代码格式化", "cat": "dev", "offline": true, "priority": "P1",
+      "desc": "JS · CSS · HTML · JSON · SQL · XML", "icon": "</>", "tone": "slate",
+      "aliases": ["JS格式化", "CSS格式化", "HTML格式化", "SQL格式化", "js formatter", "css formatter", "html formatter"],
+      "placeholder": "粘贴代码…",
+      "action": "格式化"
+    },
+    {
+      "id": "cron-tool", "name": "Cron", "cat": "dev", "offline": true, "priority": "P1",
+      "desc": "表达式解析 · 下次运行时间", "icon": "⏲", "tone": "blue",
+      "aliases": ["Cron表达式", "定时表达式", "cron parser", "cron 生成器"],
+      "action": "解析"
+    },
+    {
+      "id": "dir-tree", "name": "目录树生成", "cat": "dev", "offline": true, "priority": "P1",
+      "desc": "路径列表 · 缩进树 · 复制", "icon": "├", "tone": "green",
+      "aliases": ["目录结构", "文件夹树", "dir tree", "tree generator"],
+      "placeholder": "每行一个路径，例如：\nsrc/index.js\nsrc/ui/app.js\nREADME.md",
+      "action": "生成"
+    },
+
+    {
+      "id": "zh-convert", "name": "简繁转换", "cat": "lang", "offline": true, "priority": "P1",
+      "desc": "简体 ↔ 繁体 · 常用词组", "icon": "简", "tone": "gold",
+      "aliases": ["简体转繁体", "繁体转简体", "简繁转换", "zh convert", "opencc"],
+      "placeholder": "输入简体或繁体中文…",
+      "action": "转换"
+    },
+    {
+      "id": "pinyin-tool", "name": "拼音转换", "cat": "lang", "offline": true, "priority": "P1",
+      "desc": "全拼 · 首字母 · 声调", "icon": "拼", "tone": "blue",
+      "aliases": ["汉字转拼音", "拼音首字母", "pinyin", "name pinyin", "pinyin initials"],
+      "placeholder": "输入中文…",
+      "action": "转换"
+    },
+    {
+      "id": "number-en", "name": "数字转英文", "cat": "lang", "offline": true, "priority": "P1",
+      "desc": "整数 · 小数 · 负数", "icon": "En", "tone": "green",
+      "aliases": ["数字英文", "金额英文", "number to english", "english number"],
+      "placeholder": "例如 1234567.89",
+      "action": "转换"
+    },
+
+    {
+      "id": "http-status", "name": "HTTP 状态码", "cat": "net", "offline": true, "priority": "P1",
+      "desc": "状态码 · 含义 · 常见原因", "icon": "4xx", "tone": "slate",
+      "aliases": ["状态码查询", "HTTP status", "http status codes", "404", "500"],
+      "placeholder": "输入 200、404，或关键词…",
+      "action": "查询"
+    },
+    {
+      "id": "subnet-calc", "name": "IP 子网计算", "cat": "net", "offline": true, "priority": "P1",
+      "desc": "CIDR · 掩码 · 主机范围", "icon": "/24", "tone": "blue",
+      "aliases": ["子网掩码", "CIDR", "IP计算", "subnet calculator", "subnet calc"],
+      "placeholder": "192.168.1.10/24",
+      "action": "计算"
+    },
+
+    {
+      "id": "wheel", "name": "决策转盘", "cat": "fun", "offline": true, "priority": "P1",
+      "desc": "随机转盘 · 今天吃什么", "icon": "◎", "tone": "violet",
+      "aliases": ["随机转盘", "抽奖转盘", "今天吃什么", "random picker", "决策"],
+      "placeholder": "每行一个选项…",
+      "action": "开始转"
+    },
+
+    {
+      "id": "phone-location", "name": "手机归属地", "cat": "query", "offline": false, "priority": "P2",
+      "desc": "号段 · 省市 · 运营商", "icon": "手", "tone": "blue",
+      "aliases": ["手机号归属地", "手机号码查询", "phone location"],
+      "url": "https://chaxun.org/phone-location/",
+      "host": "chaxun.org"
+    },
+    {
+      "id": "idcard-query", "name": "身份证归属地", "cat": "query", "offline": false, "priority": "P2",
+      "desc": "籍贯 · 出生日期 · 校验位", "icon": "证", "tone": "gold",
+      "aliases": ["身份证查询", "身份证归属地", "idcard"],
+      "url": "https://chaxun.org/idcard/",
+      "host": "chaxun.org"
+    },
+    {
+      "id": "weather", "name": "天气", "cat": "query", "offline": false, "priority": "P2",
+      "desc": "实时天气 · 未来预报", "icon": "☁", "tone": "green",
+      "aliases": ["天气预报", "天气查询", "weather", "tianqi"],
+      "url": "https://chaxun.org/weather-query/",
+      "host": "chaxun.org"
+    },
+    {
+      "id": "express", "name": "快递", "cat": "query", "offline": false, "priority": "P2",
+      "desc": "单号 · 物流轨迹", "icon": "📦", "tone": "slate",
+      "aliases": ["快递查询", "物流查询", "express query"],
+      "url": "https://chaxun.org/express-query/",
+      "host": "chaxun.org"
+    },
+    {
+      "id": "oil-price", "name": "今日油价", "cat": "query", "offline": false, "priority": "P2",
+      "desc": "各省 92 / 95 / 0 号", "icon": "油", "tone": "gold",
+      "aliases": ["油价查询", "今日油价", "oil price"],
+      "url": "https://chaxun.org/oil-price/",
+      "host": "chaxun.org"
+    },
+    {
+      "id": "currency", "name": "汇率换算", "cat": "calc", "offline": false, "priority": "P2",
+      "desc": "实时汇率 · 多币种", "icon": "¥$", "tone": "blue",
+      "aliases": ["汇率", "货币换算", "currency", "world currency", "exchange rate"],
+      "url": "https://chaxun.org/currency/",
+      "host": "chaxun.org"
+    },
+    {
+      "id": "translate", "name": "在线翻译", "cat": "lang", "offline": false, "priority": "P2",
+      "desc": "中英互译 · 多语种", "icon": "译", "tone": "violet",
+      "aliases": ["翻译", "中英翻译", "translate", "translation"],
+      "url": "https://chaxun.org/translate/",
+      "host": "chaxun.org"
+    },
+    {
+      "id": "ping", "name": "Ping", "cat": "net", "offline": false, "priority": "P2",
+      "desc": "域名 / IP 连通性 · 响应时间", "icon": "P", "tone": "green",
+      "aliases": ["在线Ping", "ping 检测", "网络连通性"],
+      "url": "https://tools.likaijian.com/tools/network/ping",
+      "host": "tools.likaijian.com"
+    },
+    {
+      "id": "dns", "name": "DNS", "cat": "net", "offline": false, "priority": "P2",
+      "desc": "域名解析 · 记录类型", "icon": "DNS", "tone": "blue",
+      "aliases": ["DNS查询", "域名解析", "dns query"],
+      "url": "https://chaxun.org/dns-query/",
+      "host": "chaxun.org"
+    },
+    {
+      "id": "site-speed", "name": "网站测速", "cat": "net", "offline": false, "priority": "P2",
+      "desc": "访问速度 · 响应耗时", "icon": "速", "tone": "gold",
+      "aliases": ["网站测速", "网页测速", "speed test", "网站速度"],
+      "url": "https://tools.likaijian.com/tools/network/speed",
+      "host": "tools.likaijian.com"
+    }
+  ]
+}
