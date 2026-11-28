@@ -31,13 +31,11 @@
 
   <div class="layout">
     <aside class="sidebar" id="sidebar">
-      <button class="nav on" data-page="overview" onclick="go('overview')"><span>▦</span>总览</button>
-      <button class="nav" data-page="market" onclick="go('market')"><span>◫</span>行情</button>
+      <button class="nav on" data-page="overview" onclick="go('overview')"><span>▦</span>黄金总览</button>
       <button class="nav" data-page="insight" onclick="go('insight')"><span>◈</span>资讯与 AI 研判</button>
-      <button class="nav" data-page="history" onclick="go('history')"><span>◷</span>时段新闻研判</button>
       <button class="nav" data-page="holding" onclick="go('holding')"><span>◉</span>持仓与交易</button>
-      <button class="nav" data-page="strategy" onclick="go('strategy')"><span>◇</span>策略与情景</button>
       <button class="nav" data-page="daily" onclick="go('daily')"><span>▤</span>每日新闻</button>
+      <button class="nav" data-page="history" onclick="go('history')"><span>◷</span>时段新闻研判</button>
       <button class="nav" data-page="multisite" onclick="go('multisite')"><span>▥</span>多平台中心</button>
       <button class="nav" data-page="tasks" onclick="go('tasks')"><span>☷</span>任务中心</button>
       <button class="nav" data-page="settings" onclick="go('settings')"><span>⚙</span>设置</button>
@@ -51,7 +49,7 @@
 
       <!-- 1 总览 -->
       <section class="page active" id="page-overview">
-        <div class="phead"><div><h2>总览</h2><p id="ovSub">加载中…</p></div>
+        <div class="phead"><div><h2>黄金总览</h2><p id="ovSub">加载中…</p></div>
           <div class="acts"><span class="tag line" id="ovVer">—</span><button class="btn sm" onclick="loadState()">刷新</button></div></div>
         <div id="ovPriceCards" class="cards ov-cards"></div>
         <div class="grid2">
@@ -74,20 +72,6 @@
           <button class="btn sm" onclick="quickFetch('flash',true)">生成快报并发信</button>
           <span id="ovFetchSt" class="fetchst">尚未手动获取</span>
         </div>
-      </section>
-
-      <!-- 2 行情 -->
-      <section class="page" id="page-market">
-        <div class="phead"><div><h2>行情</h2><p>五种口径严格区分 · 每个数值带来源与源报价时间</p></div>
-          <div class="acts"><button class="btn sm pri" onclick="quickFetch('refresh_prices')">手动刷新报价</button></div></div>
-        <div class="card"><div class="ch"><h3>多口径报价</h3><span class="sub">涨=红 / 跌=绿</span></div>
-          <div id="mkTable" class="tablewrap"></div></div>
-        <div class="card mt"><div class="ch"><h3>数据质量与降级</h3><span class="sub">源间分歧 / 陈旧 / 缓存 / 休市</span></div>
-          <div id="mkQuality"></div></div>
-        <div class="card mt"><div class="ch"><h3>数据源健康</h3><button class="btn sm" onclick="runSelfcheck('market')">重新检测</button></div>
-          <div id="mkSources" class="hint">点「重新检测」查看各源连通性</div></div>
-        <div class="card mt"><div class="ch"><h3>口径说明</h3></div>
-          <div class="note"><b>银行积存金买入/卖出价</b>＝真实成交口径（未接入，需自备官方接口）；<b>上金所 Au99.99</b>＝国内实时金价参考口径（已接入新浪行情，非银行成交价，总览「国内实时金价」即此项）；<b>XAU/USD</b>＝国际驱动口径；<b>折算参考价</b>＝XAU/USD ÷ 31.1034768 × USD/CNY，<b>非银行成交价</b>。金店饰品价明确不采集。国内克价上涨不等于国际金价上涨，需先拆汇率。</div></div>
       </section>
 
       <!-- 3 研判 -->
@@ -179,20 +163,6 @@
           </div>
         </div>
         <div class="card mt"><div class="ch"><h3>本端审计日志</h3></div><div id="hdAudit"></div></div>
-      </section>
-
-      <!-- 5 策略 -->
-      <section class="page" id="page-strategy">
-        <div class="phead"><div><h2>策略与情景</h2><p>条件化观察框架 · 非买卖指令 · 不承诺收益</p></div>
-          <div class="acts"><button class="btn sm pri" onclick="runBacktest()">运行区间测算</button></div></div>
-        <div class="warn"><b>风险揭示：</b>以下均为条件化情景与历史区间描述，不是策略回测、不是收益测算、不预示未来收益。样本量小、未计点差与手续费、未做样本外检验，存在严重过拟合风险。</div>
-        <div class="grid2">
-          <div class="card"><div class="ch"><h3>条件化情景</h3><span class="sub">若 X 发生，则关注 Y</span></div>
-            <div class="note" id="stScenarios"></div></div>
-          <div class="card"><div class="ch"><h3>历史区间测算</h3><span class="sub">基于本端快照</span></div><div id="stBacktest" class="hint">点「运行区间测算」</div></div>
-        </div>
-        <div class="card mt"><div class="ch"><h3>判断框架（写进 system prompt）</h3></div>
-          <div class="note">美元/实际利率、通胀与美联储政策、地缘避险、央行购金与 ETF 资金流、汇率与国内口径、技术面位置。常见误判已在 Prompt 中提示：名义利率≠实际利率、预期兑现日反向波动、避险升温不等于必涨、单周流量≠趋势、国内克价≠国际金价。低置信度时强制输出「信号不明确」。</div></div>
       </section>
 
       <!-- 5.5 每日新闻 / 每日资讯 -->

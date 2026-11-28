@@ -525,6 +525,7 @@
     if (e.key === 'Escape' && MS_OPEN) closeMultiSitePanel();
   });
   function go(page) {
+    if (page === 'market' || page === 'strategy') page = 'overview';
     if (MS_OPEN) closeMultiSitePanel();
     var pages = document.querySelectorAll('.page');
     for (var i = 0; i < pages.length; i++) pages[i].className = 'page' + (pages[i].id === 'page-' + page ? ' active' : '');
@@ -539,7 +540,6 @@
     if (page === 'tasks') loadScheduler();
     if (page === 'history') loadHistoryRuns();
     if (page === 'daily') loadDaily();
-    if (page === 'market' && !$('mkSources').dataset.done) runSelfcheck('market');
   }
   window.go = go;
 
@@ -602,7 +602,7 @@
       $('ovSub').textContent = '北京时间 ' + fmtTs(S.server_time) + ' · 本端实例 ' + S.instance_id + ' · 准实时 2–5 分钟级';
       setSw('masterSw', S.push_master_switch);
       $('disclaimer').textContent = S.disclaimer || '';
-      renderOverview(); renderMarket(); renderInsight(); renderHolding(); renderStrategy();
+      renderOverview(); renderInsight(); renderHolding();
       $('inBudget').textContent = '本端今日 ' + S.usage.calls + ' 次调用 / ' +
         ((S.usage.prompt_tokens || 0) + (S.usage.completion_tokens || 0)) + ' tokens · 上限 ' +
         S.budget.max_calls_per_day + ' 次 / ' + S.budget.daily_token_budget + ' tokens';
@@ -838,27 +838,6 @@
       '<div class="hint" style="margin-top:8px">走向预判与投资建议均为 AI 基于公开信息的条件化参考，不含买卖点位与仓位比例，不构成交易指令。</div>' +
       '</div>';
   }
-  function renderMarket() {
-    var ps = latestPrices();
-    if (!ps.length) { $('mkTable').innerHTML = '<div class="empty">暂无价格数据</div>'; }
-    else {
-      $('mkTable').innerHTML = '<table><thead><tr><th>口径 / 角色</th><th style="text-align:right">价格 / 涨跌</th><th>来源与源报价时间</th><th>质量</th></tr></thead><tbody>' +
-        ps.map(function (p) {
-          return '<tr><td><div class="tname">' + esc(p.name || p.symbol) + '</div><div class="trole">' + esc(p.symbol) + ' ｜ ' + esc(p.role || '') + '</div></td>' +
-            '<td class="num"><b style="font-size:15px">' + esc(fmt(p.price, p.symbol === 'USD/CNY' ? 4 : 2)) + '</b> <span style="font-size:10px;color:var(--ink3)">' + esc(p.unit) + '</span>' +
-            '<div class="' + cls(p.change_pct) + '" style="font-size:11px">' + esc(pct(p.change_pct)) + '</div></td>' +
-            '<td class="src">' + esc(p.source || '—') + '<br>源报价时间 ' + esc(p.source_ts || '源未提供') + '<br>抓取 ' + esc(fmtTs(p.fetched_at)) + '<br>涨跌基准 ' + esc(p.change_base || '—') + '</td>' +
-            '<td><span class="tag ' + (p.quality_flag === 'ok' ? 'down' : 'gold') + '">' + esc(QFLAG[p.quality_flag] || p.quality_flag) + '</span></td></tr>';
-        }).join('') + '</tbody></table>';
-    }
-    var notes = [];
-    (S.quality_notes || []).forEach(function (x) { notes.push(x); });
-    (S.events || []).slice(0, 6).forEach(function (e) {
-      if (e.level !== 'info' && notes.length < 8 && notes.indexOf(e.message) < 0) notes.push(fmtTs(e.at) + ' ' + e.message);
-    });
-    if (!notes.length) notes.push('当前未发现降级记录。缓存值、源间分歧、陈旧数据、休市与新闻缺失会在每轮采集时如实标注。');
-    $('mkQuality').innerHTML = '<ul class="dlist">' + notes.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
-  }
   function renderInsight() {
     $('inNewsCount').textContent = (S.news || []).length + ' 条 · 最近 24 小时';
     $('inNews').innerHTML = (S.news || []).length ? S.news.map(newsHtml).join('') : '<div class="empty">暂无要闻</div>';
@@ -887,17 +866,6 @@
     $('hdAudit').innerHTML = (S.audit || []).length ? S.audit.map(function (a) {
       return '<div class="row"><div><div class="t">' + esc(a.action) + '</div><div class="d">' + esc(fmtTs(a.at)) + ' ｜ ' + esc(a.instance_id) + '</div></div><div class="r" style="font-size:11px;color:var(--ink3)">' + esc(a.detail) + '</div></div>';
     }).join('') : '<div class="empty">暂无审计记录</div>';
-  }
-  function renderStrategy() {
-    var sig = S.signal || {};
-    $('stScenarios').innerHTML = '<ul class="dlist">' +
-      '<li>若美元/实际利率上行且通胀预期回落，需关注无息资产承压的情形；反之亦然。</li>' +
-      '<li>若地缘避险升温，关注阶段性利多；但流动性冲击下黄金也可能被抛售换现金。</li>' +
-      '<li>若 USD/CNY 明显变化，国内克价可能与国际金价短期分化，须先拆汇率再归因。</li>' +
-      '<li>央行购金 / ETF 资金流需多期确认，单周流量不构成趋势。</li>' +
-      '<li>本次模型反向情形：' + esc(sig.counter_case || '数据不足，无法给出') + '</li>' +
-      '<li>本次关注点：' + esc((sig.watch_points || []).join('；') || '等待下一轮数据') + '</li></ul>' +
-      '<div class="hint">以上为条件化观察框架，不含买卖点位、仓位比例或收益承诺。</div>';
   }
   function renderSettingsInfo() {
     $('setInfo').innerHTML = '<div class="kv"><b>实例标识</b><span>' + esc(S.instance_id) + '</span></div>' +
@@ -1105,8 +1073,7 @@
           '<div class="d">' + esc(x.detail) + '</div></div><div class="r"><span class="tag ' +
           (x.ok ? 'down' : 'gold') + '">' + (x.ok ? '正常' : '未通过/未配置') + '</span></div></div>';
       }).join('');
-      if (target === 'market') { $('mkSources').innerHTML = html; $('mkSources').dataset.done = '1'; }
-      else $('setSelfcheck').innerHTML = html;
+      $('setSelfcheck').innerHTML = html;
       toast('自检完成：' + d.passed + '/' + d.total + ' 项通过');
     });
   }
@@ -1387,18 +1354,6 @@
     });
   }
   window.confirmTrade = confirmTrade;
-  function runBacktest() {
-    api('/api/backtest', 'POST', {}).then(function (r) {
-      var d = r.data || {};
-      $('stBacktest').innerHTML = d.ok ?
-        '<div class="sigbox"><div class="kv"><b>样本数</b><span>' + esc(d.samples) + ' 个本端快照</span></div>' +
-        '<div class="kv"><b>区间低 / 高</b><span>' + fmt(d.range_low) + ' / ' + fmt(d.range_high) + ' 美元/盎司</span></div>' +
-        '<div class="kv"><b>区间变动</b><span class="' + cls(d.period_change_pct) + '">' + pct(d.period_change_pct) + '</span></div>' +
-        '<div class="warn mt">' + esc(d.note) + '</div></div>' :
-        '<div class="empty">' + esc(d.message || '测算失败') + '</div>';
-    });
-  }
-  window.runBacktest = runBacktest;
 
   /* ---------------- 无标题栏桌面窗口控制（WebView2 宿主 / Edge --app 回退） ---------------- */
   function initWindowControls() {
