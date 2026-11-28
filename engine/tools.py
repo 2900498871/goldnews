@@ -7,8 +7,8 @@ import os
 import socket
 import urllib.parse
 
-# 需求文档 V1.4 的四站白名单；子域也放行，其余一律拒绝。
-ALLOWED_DOMAINS = ("tools.likaijian.com", "youronlinetools.com", "toolwa.com", "chaxun.org")
+# 需求文档 V1.5 的联网白名单；子域也放行，其余一律拒绝。
+ALLOWED_DOMAINS = ("tools.likaijian.com", "youronlinetools.com", "toolwa.com", "chaxun.org", "aichatproxy.com")
 
 
 def _catalog_path(ui_dir: str) -> str:

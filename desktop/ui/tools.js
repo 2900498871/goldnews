@@ -1,4 +1,4 @@
-/* 工具中心：60 张标准卡片，50 个本机工具在前端本地执行，10 个联网工具经后端白名单内嵌。 */
+/* 工具中心：86 张标准卡片，61 个本机工具在前端本地执行，25 个联网工具经后端白名单内嵌。 */
 (function () {
   'use strict';
 
@@ -431,7 +431,7 @@
   /* ================= 文本处理 ================= */
   reg('text-stats', textTool({
     placeholder: '粘贴需要统计的文本…', action: '统计',
-    example: '日常小助手\n工具中心 V1.4\n本机 50 个工具，联网 10 个。',
+    example: '日常小助手\n工具中心 V1.5\n本机 61 个工具，联网 25 个。',
     run: function (s) {
       var chars = Array.from(s).length;
       var noSpace = s.replace(/\s/g, '').length;
@@ -542,7 +542,7 @@
       }
       foot.querySelector('[data-act="run"]').onclick = run;
       foot.querySelector('[data-act="example"]').onclick = function () {
-        A.value = '日常小助手\n工具中心 V1.3\n本机 61 个工具'; B.value = '日常小助手\n工具中心 V1.4\n本机 50 个工具\n联网 10 个'; run();
+        A.value = '日常小助手\n工具中心 V1.4\n本机 50 个工具'; B.value = '日常小助手\n工具中心 V1.5\n本机 61 个工具\n联网 25 个'; run();
       };
       foot.querySelector('[data-act="copy"]').onclick = function () { copy(out.innerText || ''); };
       root.querySelector('[data-act="sample"]').onclick = foot.querySelector('[data-act="example"]').onclick;
@@ -611,7 +611,7 @@
       function showTab(t) { tab = t; root.querySelector('#tcOutLabel').textContent = t === 'preview' ? '预览' : 'HTML 源码'; prev.style.display = t === 'preview' ? '' : 'none'; html.style.display = t === 'html' ? '' : 'none'; }
       Array.prototype.forEach.call(root.querySelectorAll('[data-tab]'), function (b) { b.onclick = function () { Array.prototype.forEach.call(root.querySelectorAll('[data-tab]'), function (x) { x.classList.remove('on'); }); b.classList.add('on'); showTab(b.getAttribute('data-tab')); }; });
       foot.querySelector('[data-act="run"]').onclick = renderIt;
-      foot.querySelector('[data-act="load"]').onclick = function () { input.value = '# 日常小助手\n\n## 工具中心\n\n- 本机 50 个\n- 联网 10 个\n\n> 本机工具不上传内容。\n\n```js\nconsole.log("hello");\n```'; renderIt(); };
+      foot.querySelector('[data-act="load"]').onclick = function () { input.value = '# 日常小助手\n\n## 工具中心\n\n- 本机 61 个\n- 联网 25 个\n\n> 本机工具不上传内容。\n\n```js\nconsole.log("hello");\n```'; renderIt(); };
       foot.querySelector('[data-act="clear2"]').onclick = function () { input.value = ''; prev.innerHTML = ''; html.textContent = ''; };
       foot.querySelector('[data-act="dlhtml"]').onclick = function () {
         var body = '<!doctype html><meta charset="utf-8"><title>Markdown</title><style>body{font:15px/1.8 -apple-system,"Microsoft YaHei";max-width:820px;margin:40px auto;padding:0 20px;color:#243044}pre{background:#f6f8fb;padding:12px;border-radius:8px;overflow:auto}code{background:#f6f8fb;padding:2px 4px;border-radius:4px}blockquote{border-left:3px solid #2456c4;margin:0;padding-left:12px;color:#5b6472}img{max-width:100%}</style>' + lastHtml;
@@ -2481,6 +2481,535 @@
       foot.querySelector('[data-act="reset"]').onclick = function () { pool = getItems(); angle = 0; current = null; draw(); setResult('<span class="tc-mini">已重置全部选项</span>'); };
       root.querySelector('[data-field="items"]').onchange = function () { pool = getItems(); draw(); };
       draw();
+    }
+  };
+
+  /* ================= 86 版补齐：11 个本机工具 ================= */
+
+  /* ---------- 字符素材库 ---------- */
+  var CHAR_GROUPS = [
+    { name: '常用标点', chars: '， 。 、 ； ： ？ ！ “ ” ‘ ’ （ ） 【 】 《 》 〈 〉 … — · ～' },
+    { name: '数学符号', chars: '＋ － × ÷ ＝ ≠ ≈ ∞ ∑ ∏ √ ∓ ± ≤ ≥ ＜ ＞ ∪ ∩ ∈ ∉ ⊂ ⊃ ∠ ⊥ ∥' },
+    { name: '箭头', chars: '← → ↑ ↓ ↔ ↕ ⇦ ⇨ ⇧ ⇩ ➔ ➜ ➤ ▶ ◀ ▲ ▼' },
+    { name: '图形标记', chars: '● ○ ■ □ ▲ △ ▼ ▽ ◆ ◇ ★ ☆ ✓ ✔ ✗ ✘ ✚ ✖' },
+    { name: '货币', chars: '¥ € $ £ ₩ ₽ ₹ ₫ ₴ ₪' },
+    { name: '带圈序号', chars: '① ② ③ ④ ⑤ ⑥ ⑦ ⑧ ⑨ ⑩ ⑪ ⑫ ⑴ ⑵ ⑶ ⑷ ⑸ ⑹' },
+    { name: '常用 Emoji', chars: '😀 😁 😂 🤣 😊 😍 🤔 😴 😭 😡 👍 👏 🙏 🎉 🔥 💡 ✅ ❌ ❤️' },
+    { name: '颜文字', chars: '(￣▽￣)ノ (・ω・) (｡･ω･｡) (╯°□°）╯︵ ┻━┻ ヽ(￣ω￣(￣ω￣〃)ゞ (๑•̀ㅂ•́)و✧' }
+  ];
+  IMPL['char-library'] = {
+    render: function () {
+      return {
+        body: '<div class="tc-controls"><label>搜索 <input id="clSearch" placeholder="输入符号或分组名" style="width:220px"></label><label>分组 <select id="clGroup"><option value="all">全部分组</option>' +
+          CHAR_GROUPS.map(function (g, i) { return '<option value="' + i + '">' + esc(g.name) + '</option>'; }).join('') + '</select></label></div>' +
+          '<div class="tc-result" id="tcResult" style="min-height:300px"></div>' +
+          '<div class="tc-note">点击任意字符即可复制 · 全部离线，不上传内容</div>',
+        foot: '<div class="left"><button class="btn" data-act="copyall">复制当前列表</button></div><div class="right"><button class="btn pri big" data-act="refresh">刷新</button></div>'
+      };
+    },
+    mount: function (root, foot) {
+      var last = '';
+      function render() {
+        var q = String($('clSearch').value || '').trim(), gi = $('clGroup').value, out = [];
+        CHAR_GROUPS.forEach(function (g, i) {
+          if (gi !== 'all' && String(i) !== gi) return;
+          if (q && g.name.indexOf(q) < 0 && g.chars.indexOf(q) < 0) return;
+          out.push('<div style="margin:10px 0 6px"><b style="color:#51627a;font-size:12px">' + esc(g.name) + '</b></div>');
+          out.push('<div style="display:flex;flex-wrap:wrap;gap:8px">' + g.chars.split(' ').map(function (ch) {
+            return '<button class="btn" data-char="' + esc(ch) + '" title="点击复制" style="font-size:18px;min-width:48px;padding:8px 10px">' + esc(ch) + '</button>';
+          }).join('') + '</div>');
+        });
+        last = out.join('');
+        setResult(last || '<span class="tc-mini">没有匹配的字符</span>');
+      }
+      $('clSearch').addEventListener('input', render);
+      $('clGroup').addEventListener('change', render);
+      $('tcResult').addEventListener('click', function (e) {
+        var b = e.target.closest ? e.target.closest('[data-char]') : null;
+        if (b) copy(b.getAttribute('data-char'));
+      });
+      foot.querySelector('[data-act="copyall"]').onclick = function () { copy($('tcResult').innerText || ''); };
+      foot.querySelector('[data-act="refresh"]').onclick = render;
+      render();
+    }
+  };
+
+  /* ---------- 税费计算 ---------- */
+  IMPL['tax-calc'] = formTool({
+    action: '计算税费',
+    intro: '个税按月度综合所得估算；发票按单一税率计算，结果仅供日常参考。',
+    fields: [
+      field('计算类型', 'kind', 'select', 'salary', [['salary', '个人所得税（月薪）'], ['invoice', '发票税点']]),
+      field('月收入 / 金额', 'gross', 'number', '10000'),
+      field('五险一金', 'social', 'number', '2000'),
+      field('专项附加扣除', 'special', 'number', '0'),
+      field('发票税率 %', 'rate', 'number', '6'),
+      field('金额是否含税', 'inclusive', 'select', 'yes', [['yes', '含税金额'], ['no', '不含税金额']])
+    ],
+    grid: 'two',
+    run: function (v) {
+      var kind = v.kind, gross = Math.max(0, num(v.gross));
+      if (kind === 'invoice') {
+        var rate = Math.max(0, num(v.rate)) / 100, net, tax, total;
+        if (v.inclusive === 'yes') { total = gross; net = rate ? total / (1 + rate) : total; tax = total - net; }
+        else { net = gross; tax = net * rate; total = net + tax; }
+        return '<div class="big">税额 ' + money(tax) + '</div><div class="grid">' +
+          [['不含税金额', money(net)], ['税率', (rate * 100).toFixed(2) + '%'], ['价税合计', money(total)]].map(function (x) {
+            return '<div class="kv"><small>' + x[0] + '</small><b>' + x[1] + '</b></div>';
+          }).join('') + '</div><div class="tc-note">按单一税率估算，未考虑附加税与优惠政策。</div>';
+      }
+      var social = Math.max(0, num(v.social)), special = Math.max(0, num(v.special));
+      var base = Math.max(0, gross - social - special - 5000);
+      var brackets = [[3000, .03, 0], [12000, .1, 210], [25000, .2, 1410], [35000, .25, 2660], [55000, .3, 4410], [80000, .35, 7160], [Infinity, .45, 15160]];
+      var row = brackets.filter(function (b) { return base <= b[0]; })[0] || brackets[brackets.length - 1];
+      var tax = Math.max(0, base * row[1] - row[2]), net = gross - social - tax;
+      return '<div class="big">应缴个税 ' + money(tax) + '</div><div class="grid">' +
+        [['税前月收入', money(gross)], ['五险一金', money(social)], ['专项附加扣除', money(special)], ['应纳税所得额', money(base)], ['到手估算', money(net)], ['实际税负', gross ? (tax / gross * 100).toFixed(1) + '%' : '0%']].map(function (x) {
+          return '<div class="kv"><small>' + x[0] + '</small><b>' + x[1] + '</b></div>';
+        }).join('') + '</div><div class="tc-note">起征点按 5000 元/月，适用月度税率表；不含年终奖、劳务报酬等特殊口径。</div>';
+    }
+  });
+
+  /* ---------- 房租/费用分摊 ---------- */
+  IMPL['rent-split'] = formTool({
+    action: '计算分摊',
+    intro: '把房租、水电和其他公共费用按人数平均，或按每人居住天数分摊。',
+    fields: [
+      field('房租总额', 'rent', 'number', '3000'),
+      field('水电燃气', 'utility', 'number', '300'),
+      field('其他费用', 'other', 'number', '0'),
+      field('人数', 'people', 'number', '3'),
+      field('分摊方式', 'mode', 'select', 'equal', [['equal', '按人数平均'], ['days', '按居住天数']]),
+      field('每人天数（逗号分隔）', 'days', 'text', '30,30,15')
+    ],
+    grid: 'two',
+    run: function (v) {
+      var pool = Math.max(0, num(v.rent)) + Math.max(0, num(v.utility)) + Math.max(0, num(v.other));
+      var people = Math.max(1, Math.round(num(v.people, 1))), rows = [], total = 0;
+      if (v.mode === 'days') {
+        var days = String(v.days || '').split(/[,，\s]+/).map(function (x) { return Math.max(0, num(x)); }).filter(function (x) { return x > 0; });
+        if (!days.length) throw new Error('请填写每人居住天数');
+        var sumDays = days.reduce(function (a, b) { return a + b; }, 0);
+        days.forEach(function (d, i) { var share = pool * d / sumDays; total += share; rows.push([String(i + 1), d + ' 天', money(share)]); });
+      } else {
+        var per = pool / people;
+        for (var i = 0; i < people; i++) { total += per; rows.push([String(i + 1), '平均', money(per)]); }
+      }
+      return '<div class="big">合计 ' + money(pool) + '</div><div class="grid">' +
+        [['分摊人数', people + ' 人'], ['每人平均', money(pool / people)], ['分摊合计', money(total)]].map(function (x) {
+          return '<div class="kv"><small>' + x[0] + '</small><b>' + x[1] + '</b></div>';
+        }).join('') + '</div><table><tr><th>成员</th><th>依据</th><th>应分摊</th></tr>' +
+        rows.map(function (r) { return '<tr><th>' + esc(r[0]) + '</th><td>' + esc(r[1]) + '</td><td>' + esc(r[2]) + '</td></tr>'; }).join('') +
+        '</table><div class="tc-note">金额按两位小数四舍五入，最后一人可自行补齐尾差。</div>';
+    }
+  });
+
+  /* ---------- 计时工具 ---------- */
+  IMPL['timer-tool'] = {
+    render: function () {
+      return {
+        body: '<div class="tc-controls"><label>模式 <select id="tmMode"><option value="countdown">倒计时</option><option value="stopwatch">秒表</option><option value="pomodoro">番茄钟 25 分钟</option></select></label><label>分 <input id="tmMin" type="number" min="0" max="999" value="5" style="width:90px"></label><label>秒 <input id="tmSec" type="number" min="0" max="59" value="0" style="width:90px"></label></div>' +
+          '<div class="tc-result" id="tcResult" style="text-align:center;padding:30px 16px"><div id="tmDisplay" style="font-size:60px;font-weight:700;letter-spacing:2px;color:#1f3558;font-variant-numeric:tabular-nums">05:00.0</div><div id="tmState" class="tc-note" style="margin-top:8px">准备开始</div></div>' +
+          '<div class="tc-note">计时在工具面板内运行，关闭面板即停止；不写入系统闹钟。</div>',
+        foot: '<div class="left"><button class="btn" data-act="reset">重置</button></div><div class="right"><button class="btn pri big" data-act="toggle">开始</button></div>'
+      };
+    },
+    mount: function (root, foot) {
+      var modeEl = root.querySelector('#tmMode'), minEl = root.querySelector('#tmMin'), secEl = root.querySelector('#tmSec');
+      var display = root.querySelector('#tmDisplay'), stateEl = root.querySelector('#tmState'), btn = foot.querySelector('[data-act="toggle"]');
+      var running = false, remain = 0, elapsed = 0, startAt = 0, timer = null;
+      function fmt(ms) {
+        ms = Math.max(0, ms); var total = Math.floor(ms / 1000), m = Math.floor(total / 60), s = total % 60, d = Math.floor((ms % 1000) / 100);
+        return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s + '.' + d;
+      }
+      function duration() {
+        if (modeEl.value === 'pomodoro') return 25 * 60 * 1000;
+        return Math.max(0, num(minEl.value)) * 60000 + Math.min(59, Math.max(0, num(secEl.value))) * 1000;
+      }
+      function setDisplay() {
+        if (modeEl.value === 'stopwatch') display.textContent = fmt(elapsed);
+        else display.textContent = fmt(remain);
+      }
+      function stop() { running = false; clearInterval(timer); timer = null; btn.textContent = '继续'; }
+      function reset() {
+        running = false; clearInterval(timer); timer = null; elapsed = 0; remain = duration(); startAt = 0;
+        btn.textContent = '开始'; stateEl.textContent = '准备开始'; setDisplay();
+      }
+      function tick() {
+        var now = performance.now();
+        if (modeEl.value === 'stopwatch') { elapsed += now - startAt; startAt = now; setDisplay(); }
+        else {
+          remain = Math.max(0, remain - (now - startAt)); startAt = now; setDisplay();
+          if (remain <= 0) { running = false; clearInterval(timer); timer = null; btn.textContent = '开始'; stateEl.textContent = '时间到'; toast('计时结束'); }
+        }
+      }
+      function start() {
+        if (running) { stop(); stateEl.textContent = '已暂停'; return; }
+        if (modeEl.value !== 'stopwatch' && remain <= 0) remain = duration();
+        if (modeEl.value !== 'stopwatch' && remain <= 0) { toast('请先设置倒计时时长'); return; }
+        running = true; startAt = performance.now(); stateEl.textContent = '计时中…'; btn.textContent = '暂停';
+        clearInterval(timer); timer = setInterval(tick, 100);
+      }
+      modeEl.addEventListener('change', function () {
+        if (modeEl.value === 'pomodoro') { minEl.value = 25; secEl.value = 0; minEl.disabled = true; secEl.disabled = true; }
+        else { minEl.disabled = false; secEl.disabled = false; if (modeEl.value === 'countdown' && num(minEl.value) === 25 && num(secEl.value) === 0) { minEl.value = 5; } }
+        reset();
+      });
+      minEl.addEventListener('input', function () { if (!running) { remain = duration(); setDisplay(); } });
+      secEl.addEventListener('input', function () { if (!running) { remain = duration(); setDisplay(); } });
+      btn.onclick = start;
+      foot.querySelector('[data-act="reset"]').onclick = reset;
+      reset();
+      return function () { clearInterval(timer); };
+    }
+  };
+
+  /* ---------- 图片取色 / 配色 ---------- */
+  IMPL['image-color'] = {
+    render: function () {
+      return {
+        body: '<div class="tc-imgside"><div>' + dropZone('icxDrop', 'image/*', false, '选择图片', '点击图片任意位置取色') +
+          '<div class="tc-preview" id="icxPrev" style="margin-top:10px;min-height:260px"><span class="tc-mini">图片预览</span></div></div>' +
+          '<div class="tc-imgops"><div class="tc-result" id="tcResult"><span class="tc-mini">选择图片后点击取色</span></div>' +
+          '<div id="icxPalette" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px"></div>' +
+          '<div class="tc-note">Canvas 本机取色，图片不上传；主色按 RGB 分桶统计。</div></div></div>',
+        foot: '<div class="left"><button class="btn" data-act="copy">复制取色值</button></div><div class="right"><button class="btn pri big" data-act="reset">重新选图</button></div>'
+      };
+    },
+    mount: function (root, foot) {
+      var file = null, canvas = null, ctx = null, selected = '';
+      function hex(r, g, b) { return '#' + [r, g, b].map(function (v) { return ('0' + v.toString(16)).slice(-2); }).join('').toUpperCase(); }
+      function hsl(r, g, b) {
+        r /= 255; g /= 255; b /= 255;
+        var mx = Math.max(r, g, b), mn = Math.min(r, g, b), h = 0, s = 0, l = (mx + mn) / 2, d = mx - mn;
+        if (d) { s = l > .5 ? d / (2 - mx - mn) : d / (mx + mn); if (mx === r) h = (g - b) / d + (g < b ? 6 : 0); else if (mx === g) h = (b - r) / d + 2; else h = (r - g) / d + 4; h /= 6; }
+        return 'H ' + Math.round(h * 360) + '° · S ' + Math.round(s * 100) + '% · L ' + Math.round(l * 100) + '%';
+      }
+      function pick(x, y) {
+        var d = ctx.getImageData(x, y, 1, 1).data, h = hex(d[0], d[1], d[2]);
+        selected = h;
+        setResult('<div style="display:flex;align-items:center;gap:14px"><div style="width:64px;height:64px;border-radius:12px;border:1px solid #dbe4f1;background:' + h + '"></div><div><div class="big" style="margin:0">' + h + '</div><div class="tc-mini">RGB ' + d[0] + ', ' + d[1] + ', ' + d[2] + ' · ' + hsl(d[0], d[1], d[2]) + '</div></div></div>');
+      }
+      function palette() {
+        var t = document.createElement('canvas'); t.width = 64; t.height = 64;
+        var x = t.getContext('2d'); x.drawImage(canvas, 0, 0, 64, 64);
+        var data = x.getImageData(0, 0, 64, 64).data, map = {};
+        for (var i = 0; i < data.length; i += 4) {
+          if (data[i + 3] < 16) continue;
+          var key = (data[i] >> 4) + ',' + (data[i + 1] >> 4) + ',' + (data[i + 2] >> 4);
+          if (!map[key]) map[key] = { n: 0, r: 0, g: 0, b: 0 };
+          map[key].n++; map[key].r += data[i]; map[key].g += data[i + 1]; map[key].b += data[i + 2];
+        }
+        var list = Object.keys(map).map(function (k) { var m = map[k]; return { n: m.n, r: Math.round(m.r / m.n), g: Math.round(m.g / m.n), b: Math.round(m.b / m.n) }; })
+          .sort(function (a, b) { return b.n - a.n; }).slice(0, 10);
+        var box = root.querySelector('#icxPalette');
+        box.innerHTML = list.map(function (c) { var h = hex(c.r, c.g, c.b); return '<button class="btn" data-char="' + h + '" title="点击复制" style="background:' + h + ';color:' + (c.r + c.g + c.b > 380 ? '#1f3558' : '#fff') + ';border:1px solid #dbe4f1;font-family:monospace">' + h + '</button>'; }).join('');
+        box.onclick = function (e) { var b = e.target.closest('[data-char]'); if (b) copy(b.getAttribute('data-char')); };
+      }
+      function run() {
+        if (!file) { setResult('请先选择图片', true); return; }
+        loadImg(file).then(function (o) {
+          var prev = root.querySelector('#icxPrev');
+          canvas = fitCanvas(o.img, 560, 420); ctx = canvas.getContext('2d', { willReadFrequently: true });
+          canvas.style.maxWidth = '100%'; canvas.style.height = 'auto'; canvas.style.borderRadius = '10px';
+          prev.innerHTML = ''; prev.appendChild(canvas);
+          canvas.addEventListener('click', function (e) {
+            var r = canvas.getBoundingClientRect();
+            var x = Math.max(0, Math.min(canvas.width - 1, Math.round((e.clientX - r.left) * canvas.width / r.width)));
+            var y = Math.max(0, Math.min(canvas.height - 1, Math.round((e.clientY - r.top) * canvas.height / r.height)));
+            pick(x, y);
+          });
+          revoke(o); palette();
+          setResult('<span class="tc-mini">图片已载入，点击左侧图片取色；下方是主色板。</span>');
+        }).catch(function (e) { setResult('错误：' + esc(e.message), true); });
+      }
+      bindDrop('icxDrop', function (files) { file = files[0]; run(); });
+      foot.querySelector('[data-act="copy"]').onclick = function () { if (selected) copy(selected); else toast('还没有取色'); };
+      foot.querySelector('[data-act="reset"]').onclick = function () { file = null; canvas = null; ctx = null; selected = ''; root.querySelector('#icxPrev').innerHTML = '<span class="tc-mini">图片预览</span>'; root.querySelector('#icxPalette').innerHTML = ''; setResult('<span class="tc-mini">选择图片后点击取色</span>'); };
+    }
+  };
+
+  /* ---------- 文本脱敏 ---------- */
+  IMPL['text-mask'] = textTool({
+    placeholder: '粘贴包含手机号、身份证、邮箱、银行卡或 IP 的文本…',
+    action: '脱敏',
+    controls: '<label><input type="checkbox" data-param="phone" checked> 手机号</label><label><input type="checkbox" data-param="idcard" checked> 身份证</label><label><input type="checkbox" data-param="email" checked> 邮箱</label><label><input type="checkbox" data-param="bank" checked> 银行卡</label><label><input type="checkbox" data-param="ip" checked> IP</label><label>自定义词 <input type="text" data-param="words" placeholder="多个用逗号分隔" style="width:150px"></label>',
+    example: '联系人 13800138000，身份证 110101199001011234，邮箱 test@example.com，银行卡 6222021234567890123，IP 192.168.1.20。',
+    run: function (s, root) {
+      var out = String(s || '');
+      if (checked(root, 'idcard')) {
+        out = out.replace(/\b\d{17}[\dXx]\b/g, function (m) { return m.slice(0, 6) + '********' + m.slice(14); });
+        out = out.replace(/\b\d{15}\b/g, function (m) { return m.slice(0, 6) + '******' + m.slice(12); });
+      }
+      if (checked(root, 'bank')) out = out.replace(/\b\d{16,19}\b/g, function (m) { return m.slice(0, 4) + ' **** **** ' + m.slice(-4); });
+      if (checked(root, 'phone')) out = out.replace(/\b1[3-9]\d{9}\b/g, function (m) { return m.slice(0, 3) + '****' + m.slice(7); });
+      if (checked(root, 'email')) out = out.replace(/([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+)/g, '$1***@$2');
+      if (checked(root, 'ip')) out = out.replace(/\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/g, '$1.$2.*.*');
+      var words = String(param(root, 'words', '') || '').split(/[,，\s]+/).map(function (w) { return w.trim(); }).filter(function (w) { return w.length > 1; });
+      words.forEach(function (w) { out = out.split(w).join(w[0] + '***'); });
+      return out;
+    }
+  });
+
+  /* ---------- SVG 压缩 ---------- */
+  IMPL['svg-compress'] = {
+    render: function () {
+      return {
+        body: '<div class="tc-controls"><label><input type="checkbox" data-param="comments" checked> 去注释</label><label><input type="checkbox" data-param="metadata" checked> 去 metadata/desc/title</label><label><input type="checkbox" data-param="space" checked> 压缩空白</label><label>小数位 <input type="number" data-param="precision" min="0" max="4" value="2" style="width:80px"></label></div>' +
+          '<div class="tc-split"><div class="tc-pane"><div class="tc-pane-head"><span>原始 SVG</span><span class="ops"><button data-act="paste">粘贴</button><button data-act="sample">示例</button></span></div><div class="tc-pane-body"><textarea id="svgIn" placeholder="粘贴 SVG 代码…"></textarea></div></div>' +
+          '<div class="tc-pane"><div class="tc-pane-head"><span>压缩结果</span><span class="ops"><button data-act="copy">复制</button></span></div><div class="tc-pane-body"><pre class="tc-out" id="svgOut" placeholder="压缩结果"></pre></div></div></div>' +
+          '<div class="tc-result" id="tcResult"><span class="tc-mini">等待压缩</span></div><div class="tc-note">只做文本级优化，不改变图形语义；建议保留原文件备份。</div>',
+        foot: '<div class="left"><button class="btn" data-act="copy2">复制结果</button></div><div class="right"><button class="btn pri big" data-act="run">压缩 SVG</button></div>'
+      };
+    },
+    mount: function (root, foot) {
+      var inp = root.querySelector('#svgIn'), out = root.querySelector('#svgOut');
+      function run() {
+        try {
+          var raw = String(inp.value || '').trim();
+          if (!raw || !/<svg[\s>]/i.test(raw)) throw new Error('请输入完整的 SVG 代码');
+          var s = raw;
+          if (checked(root, 'comments')) s = s.replace(/<!--[\s\S]*?-->/g, '');
+          if (checked(root, 'metadata')) s = s.replace(/<(metadata|desc|title)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+          s = s.replace(/<\?xml[\s\S]*?\?>/gi, '');
+          if (checked(root, 'space')) s = s.replace(/>\s+</g, '><').replace(/\s{2,}/g, ' ').replace(/\s+\/>/g, '/>').trim();
+          var p = Math.max(0, Math.min(4, Math.round(num(param(root, 'precision', 2)))));
+          s = s.replace(/-?\d+\.\d+/g, function (m) { var n = (+m).toFixed(p); return n.replace(/\.?0+$/, ''); });
+          out.textContent = s;
+          var before = new Blob([raw]).size, after = new Blob([s]).size;
+          var ratio = before ? ((1 - after / before) * 100).toFixed(1) : '0.0';
+          setResult('<div class="grid"><div class="kv"><small>原始</small><b>' + fmtBytes(before) + '</b></div><div class="kv"><small>压缩后</small><b>' + fmtBytes(after) + '</b></div><div class="kv"><small>减少</small><b>' + ratio + '%</b></div></div>');
+        } catch (e) { out.textContent = ''; setResult('错误：' + esc(e.message), true); }
+      }
+      function sample() { inp.value = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80">\n  <!-- demo -->\n  <metadata>demo</metadata>\n  <rect x="10.000" y="10.500" width="100" height="60" rx="8" fill="#2456C4"/>\n  <text x="60" y="46" text-anchor="middle" fill="#fff">SVG</text>\n</svg>'; run(); }
+      Array.prototype.forEach.call(root.querySelectorAll('[data-act]'), function (b) {
+        b.onclick = function () { var a = b.getAttribute('data-act'); if (a === 'paste') navigator.clipboard.readText().then(function (x) { inp.value = x; run(); }); else if (a === 'sample') sample(); else if (a === 'copy') copy(out.textContent); };
+      });
+      foot.querySelector('[data-act="run"]').onclick = run;
+      foot.querySelector('[data-act="copy2"]').onclick = function () { copy(out.textContent); };
+      sample();
+    }
+  };
+
+  /* ---------- MIME / UA 查询 ---------- */
+  var MIME_MAP = { txt: 'text/plain', html: 'text/html', css: 'text/css', js: 'application/javascript', mjs: 'application/javascript', json: 'application/json', xml: 'application/xml', csv: 'text/csv', pdf: 'application/pdf', zip: 'application/zip', rar: 'application/vnd.rar', '7z': 'application/x-7z-compressed', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', ico: 'image/x-icon', mp3: 'audio/mpeg', wav: 'audio/wav', mp4: 'video/mp4', mov: 'video/quicktime', avi: 'video/x-msvideo', mkv: 'video/x-matroska', ttf: 'font/ttf', otf: 'font/otf', woff: 'font/woff', woff2: 'font/woff2', apk: 'application/vnd.android.package-archive', exe: 'application/vnd.microsoft.portable-executable', wasm: 'application/wasm', md: 'text/markdown', yaml: 'application/yaml', yml: 'application/yaml' };
+  IMPL['mime-ua'] = formTool({
+    action: '查询',
+    intro: '输入扩展名查 MIME，或输入浏览器 UA 解析系统、浏览器与内核；当前 UA 已预填。',
+    fields: [
+      field('查询类型', 'mode', 'select', 'ua', [['ua', '解析 UA'], ['mime', 'MIME 类型']]),
+      field('查询内容', 'q', 'text', navigator.userAgent)
+    ],
+    run: function (v) {
+      var q = String(v.q || '').trim();
+      if (!q) throw new Error('请输入扩展名或 UA');
+      if (v.mode === 'mime' || (/^[.\w-]+$/.test(q) && q.indexOf('Mozilla') < 0 && q.indexOf('/') < 0)) {
+        var key = q.toLowerCase().replace(/^\./, '');
+        if (MIME_MAP[key]) return '<div class="big" style="font-family:monospace;font-size:18px">' + MIME_MAP[key] + '</div><div class="grid"><div class="kv"><small>扩展名</small><b>.' + esc(key) + '</b></div><div class="kv"><small>类型</small><b>' + esc(MIME_MAP[key].split('/')[0]) + '</b></div></div>';
+        var hit = Object.keys(MIME_MAP).filter(function (k) { return MIME_MAP[k].indexOf(q.toLowerCase()) >= 0; });
+        if (hit.length) return '<table><tr><th>扩展名</th><th>MIME</th></tr>' + hit.map(function (k) { return '<tr><th>.' + k + '</th><td>' + esc(MIME_MAP[k]) + '</td></tr>'; }).join('') + '</table>';
+        throw new Error('未收录：' + key);
+      }
+      var os = '未知', browser = '未知', engine = '未知', mobile = /Android|iPhone|iPad|Mobile/i.test(q);
+      if (/Windows NT 10/.test(q)) os = 'Windows 10 / 11';
+      else if (/Windows NT 6\.3/.test(q)) os = 'Windows 8.1';
+      else if (/Windows NT 6\.1/.test(q)) os = 'Windows 7';
+      else if (/Mac OS X/.test(q)) os = 'macOS';
+      else if (/Android/.test(q)) os = 'Android';
+      else if (/iPhone|iPad/.test(q)) os = 'iOS';
+      else if (/Linux/.test(q)) os = 'Linux';
+      if (/Edg\//.test(q)) { browser = 'Microsoft Edge'; engine = 'Chromium'; }
+      else if (/OPR\//.test(q)) { browser = 'Opera'; engine = 'Chromium'; }
+      else if (/Chrome\//.test(q)) { browser = 'Chrome'; engine = 'Chromium'; }
+      else if (/Firefox\//.test(q)) { browser = 'Firefox'; engine = 'Gecko'; }
+      else if (/Safari\//.test(q)) { browser = 'Safari'; engine = 'WebKit'; }
+      else if (/MSIE|Trident/.test(q)) { browser = 'IE'; engine = 'Trident'; }
+      var ver = (q.match(/(?:Edg|OPR|Chrome|Firefox|Version)\/([\d.]+)/) || [])[1] || '';
+      return '<div class="big">' + esc(browser + (ver ? ' ' + ver : '')) + '</div><div class="grid">' + [['操作系统', os], ['浏览器', browser + (ver ? ' ' + ver : '')], ['内核', engine], ['设备', mobile ? '移动端' : '桌面端']].map(function (x) { return '<div class="kv"><small>' + x[0] + '</small><b>' + esc(x[1]) + '</b></div>'; }).join('') + '</div><div class="tc-note" style="word-break:break-all">' + esc(q) + '</div>';
+    },
+    example: { mode: 'mime', q: '.pdf' }
+  });
+
+  /* ---------- 外设测试 ---------- */
+  IMPL['device-test'] = {
+    render: function () {
+      return {
+        body: '<div class="tc-controls"><label>测试项 <select id="dtMode"><option value="keyboard">键盘</option><option value="mouse">鼠标 / 指针</option><option value="gamepad">游戏手柄</option></select></label></div>' +
+          '<div id="dtKeyboard"><div class="tc-result" id="tcResult" style="min-height:90px"><span class="tc-mini">按下任意键开始检测</span></div><div id="dtKeyList" class="tc-result" style="min-height:70px;display:flex;flex-wrap:wrap;gap:6px"></div><div class="tc-note">只在本机读取键盘事件，不记录输入内容到磁盘。</div></div>' +
+          '<div id="dtMouse" style="display:none"><div class="tc-result" id="dtMouseResult" style="min-height:80px"><span class="tc-mini">在下方区域移动、点击或滚动</span></div><div id="dtPad" style="height:220px;border:1px dashed #b8c6de;border-radius:12px;background:#f7faff;display:flex;align-items:center;justify-content:center;color:#8fa0ba;font-size:13px">鼠标 / 触控板测试区</div><div class="tc-note">显示指针坐标、按键和滚轮计数，用于判断外设是否正常。</div></div>' +
+          '<div id="dtGamepad" style="display:none"><div class="tc-result" id="dtGameResult" style="min-height:160px"><span class="tc-mini">连接手柄后按任意键，浏览器会识别设备</span></div><div class="tc-note">使用浏览器 Gamepad API；部分手柄需要先按一次按键才会被识别。</div></div>',
+        foot: '<div class="left"><button class="btn" data-act="reset">清空状态</button></div><div class="right"><button class="btn pri big" data-act="check">刷新设备</button></div>'
+      };
+    },
+    mount: function (root, foot) {
+      var modeEl = root.querySelector('#dtMode'), pressed = {}, lastKey = '—', mx = 0, my = 0, clicks = 0, wheels = 0;
+      var keyboard = root.querySelector('#dtKeyboard'), mouse = root.querySelector('#dtMouse'), gamepad = root.querySelector('#dtGamepad');
+      function setMode() {
+        keyboard.style.display = modeEl.value === 'keyboard' ? '' : 'none';
+        mouse.style.display = modeEl.value === 'mouse' ? '' : 'none';
+        gamepad.style.display = modeEl.value === 'gamepad' ? '' : 'none';
+        if (modeEl.value === 'gamepad') poll();
+      }
+      function drawKeys() {
+        var keys = Object.keys(pressed);
+        root.querySelector('#dtKeyList').innerHTML = keys.length ? keys.map(function (k) { return '<span class="tag line" style="padding:4px 8px;font-family:monospace">' + esc(k) + '</span>'; }).join('') : '<span class="tc-mini">当前没有按下的键</span>';
+      }
+      function kd(e) {
+        if (modeEl.value !== 'keyboard') return;
+        pressed[e.code || e.key] = true; lastKey = e.key + ' · code ' + (e.code || '—') + ' · keyCode ' + e.keyCode;
+        setResult('<div class="big" style="font-family:monospace;font-size:18px">' + esc(lastKey) + '</div><div class="tc-note">按键已响应；可同时按住多个键观察无冲。</div>');
+        drawKeys();
+      }
+      function ku(e) { if (modeEl.value === 'keyboard') { delete pressed[e.code || e.key]; drawKeys(); } }
+      function padMove(e) { var r = root.querySelector('#dtPad').getBoundingClientRect(); mx = Math.round(e.clientX - r.left); my = Math.round(e.clientY - r.top); showMouse(); }
+      function showMouse() {
+        root.querySelector('#dtMouseResult').innerHTML = '<div class="grid"><div class="kv"><small>坐标</small><b>' + mx + ' , ' + my + '</b></div><div class="kv"><small>点击次数</small><b>' + clicks + '</b></div><div class="kv"><small>滚轮次数</small><b>' + wheels + '</b></div></div>' + (lastKey !== '—' ? '<div class="tc-note">最近按键：' + esc(lastKey) + '</div>' : '');
+      }
+      var pad = root.querySelector('#dtPad');
+      pad.addEventListener('pointermove', padMove);
+      pad.addEventListener('pointerdown', function (e) { clicks++; showMouse(); });
+      pad.addEventListener('wheel', function (e) { e.preventDefault(); wheels++; showMouse(); }, { passive: false });
+      function poll() {
+        var list = navigator.getGamepads ? navigator.getGamepads() : [], rows = [];
+        for (var i = 0; i < list.length; i++) {
+          var g = list[i]; if (!g) continue;
+          var buttons = g.buttons.map(function (b, j) { return b.pressed ? j : null; }).filter(function (x) { return x !== null; });
+          var axes = g.axes.map(function (a) { return a.toFixed(2); }).join(' / ');
+          rows.push('<div class="kv"><small>' + esc(g.id) + '</small><b>' + (buttons.length ? '按键 ' + buttons.join(',') : '未按按键') + ' · 轴 ' + esc(axes) + '</b></div>');
+        }
+        root.querySelector('#dtGameResult').innerHTML = rows.length ? '<div class="big">已识别 ' + list.length + ' 个手柄</div><div class="grid">' + rows.join('') + '</div>' : '<span class="tc-mini">未检测到手柄；请连接后按一次按键，再点“刷新设备”。</span>';
+      }
+      var gpTimer = setInterval(function () { if (modeEl.value === 'gamepad') poll(); }, 600);
+      document.addEventListener('keydown', kd);
+      document.addEventListener('keyup', ku);
+      modeEl.addEventListener('change', setMode);
+      foot.querySelector('[data-act="reset"]').onclick = function () { pressed = {}; lastKey = '—'; clicks = 0; wheels = 0; setResult('<span class="tc-mini">按下任意键开始检测</span>'); drawKeys(); showMouse(); poll(); };
+      foot.querySelector('[data-act="check"]').onclick = function () { poll(); toast('已刷新设备状态'); };
+      setMode(); drawKeys(); showMouse();
+      return function () { clearInterval(gpTimer); document.removeEventListener('keydown', kd); document.removeEventListener('keyup', ku); };
+    }
+  };
+
+  /* ---------- 显示与屏幕测试 ---------- */
+  IMPL['screen-test'] = {
+    render: function () {
+      return {
+        body: '<div class="tc-controls"><label>测试模式 <select id="stMode"><option value="info">屏幕参数</option><option value="colors">纯色 / 坏点</option><option value="gradient">灰阶 / 渐变</option><option value="pixels">像素网格</option></select></label></div>' +
+          '<div class="tc-result" id="tcResult" style="min-height:130px"></div>' +
+          '<div id="stViewer" style="height:300px;border-radius:12px;border:1px solid #dbe4f1;margin-top:12px;overflow:hidden;background:#fff"></div>' +
+          '<div class="tc-note">用肉眼观察纯色、灰阶与像素网格；不修改系统显示设置。</div>',
+        foot: '<div class="left"><button class="btn" data-act="copy">复制参数</button></div><div class="right"><button class="btn pri big" data-act="refresh">刷新</button></div>'
+      };
+    },
+    mount: function (root, foot) {
+      var modeEl = root.querySelector('#stMode'), viewer = root.querySelector('#stViewer'), last = '';
+      function infoRows() {
+        return [['屏幕分辨率', screen.width + ' × ' + screen.height], ['可用区域', screen.availWidth + ' × ' + screen.availHeight], ['窗口尺寸', window.innerWidth + ' × ' + window.innerHeight], ['设备像素比', String(devicePixelRatio || 1)], ['颜色深度', screen.colorDepth + ' bit'], ['像素深度', screen.pixelDepth + ' bit'], ['触控点数', String(navigator.maxTouchPoints || 0)], ['屏幕方向', screen.orientation ? screen.orientation.type : '未知']];
+      }
+      function render() {
+        last = infoRows().map(function (x) { return x[0] + '：' + x[1]; }).join('\n');
+        if (modeEl.value === 'info') {
+          setResult('<div class="grid">' + infoRows().map(function (x) { return '<div class="kv"><small>' + x[0] + '</small><b>' + esc(x[1]) + '</b></div>'; }).join('') + '</div>');
+          viewer.style.background = '#fff'; viewer.innerHTML = '<div style="height:100%;display:flex;align-items:center;justify-content:center;color:#8fa0ba;font-size:13px">屏幕参数已读取</div>';
+        } else if (modeEl.value === 'colors') {
+          setResult('<span class="tc-mini">点击下方色块预览纯色；重点观察坏点、亮点和色偏。</span>');
+          var colors = ['#ffffff', '#000000', '#ff0000', '#00ff00', '#0000ff', '#00ffff', '#ff00ff', '#ffff00', '#808080'];
+          viewer.style.background = '#fff'; viewer.innerHTML = '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:2px;height:100%">' + colors.map(function (c) { return '<button data-color="' + c + '" style="border:0;background:' + c + ';min-height:88px;cursor:pointer" title="' + c + '"></button>'; }).join('') + '</div>';
+          viewer.querySelectorAll('[data-color]').forEach(function (b) { b.onclick = function () { viewer.style.background = b.getAttribute('data-color'); viewer.innerHTML = '<div style="height:100%;display:flex;align-items:flex-end;justify-content:center;padding:12px;color:' + (b.getAttribute('data-color') === '#ffffff' || b.getAttribute('data-color') === '#ffff00' || b.getAttribute('data-color') === '#00ffff' ? '#1f3558' : '#fff') + ';font-family:monospace">' + b.getAttribute('data-color') + '</div>'; }; });
+        } else if (modeEl.value === 'gradient') {
+          setResult('<span class="tc-mini">观察灰阶过渡是否平滑、有无色带。</span>');
+          viewer.style.background = 'linear-gradient(to right,#000,#fff)'; viewer.innerHTML = '<div style="height:100%;display:flex;align-items:flex-end;justify-content:space-between;padding:10px;color:#fff;font-size:12px"><span>0%</span><span>50%</span><span>100%</span></div>';
+        } else {
+          setResult('<span class="tc-mini">像素网格用于观察坏点、子像素与缩放清晰度。</span>');
+          viewer.style.background = 'repeating-linear-gradient(0deg,#000 0,#000 1px,#fff 1px,#fff 2px),repeating-linear-gradient(90deg,#000 0,#000 1px,#fff 1px,#fff 2px)';
+          viewer.style.backgroundBlendMode = 'difference'; viewer.innerHTML = '';
+        }
+      }
+      modeEl.addEventListener('change', render);
+      foot.querySelector('[data-act="refresh"]').onclick = render;
+      foot.querySelector('[data-act="copy"]').onclick = function () { copy(last); };
+      render();
+    }
+  };
+
+  /* ---------- MBTI ---------- */
+  var MBTI_Q = [
+    { d: 'EI', q: '参加聚会时，你更接近哪种状态？', a: ['主动认识新朋友', 'E'], b: ['和熟人待在一起', 'I'] },
+    { d: 'EI', q: '忙碌一周后，哪种方式更能让你恢复？', a: ['独处、安静待着', 'I'], b: ['约人聊天、出门活动', 'E'] },
+    { d: 'EI', q: '讨论问题时，你通常？', a: ['边说边想，边聊边成形', 'E'], b: ['先想清楚，再表达结论', 'I'] },
+    { d: 'EI', q: '进入陌生场合，你更可能？', a: ['先开口，快速融入', 'E'], b: ['先观察，再慢慢加入', 'I'] },
+    { d: 'SN', q: '你更容易被哪种信息吸引？', a: ['事实、细节和具体例子', 'S'], b: ['可能性、趋势和整体图景', 'N'] },
+    { d: 'SN', q: '做判断时，你更信任？', a: ['经验和已验证的方法', 'S'], b: ['直觉和突然的灵感', 'N'] },
+    { d: 'SN', q: '别人向你解释一件事，你更希望？', a: ['一步一步说清楚', 'S'], b: ['先讲核心概念和比喻', 'N'] },
+    { d: 'SN', q: '面对新任务，你偏向？', a: ['按成熟步骤稳妥推进', 'S'], b: ['尝试新方法，边做边调', 'N'] },
+    { d: 'TF', q: '做重要决定时，你优先考虑？', a: ['逻辑、成本和客观标准', 'T'], b: ['感受、关系和人的影响', 'F'] },
+    { d: 'TF', q: '朋友向你倾诉烦恼，你先？', a: ['帮 TA 分析问题、给方案', 'T'], b: ['先安慰、共情和陪伴', 'F'] },
+    { d: 'TF', q: '你对别人的评价通常？', a: ['直接指出问题', 'T'], b: ['尽量委婉、照顾感受', 'F'] },
+    { d: 'TF', q: '发生冲突时，你更倾向？', a: ['把道理和事实讲清楚', 'T'], b: ['先维护关系、再谈问题', 'F'] },
+    { d: 'JP', q: '安排旅行时，你更喜欢？', a: ['提前定好计划和时间表', 'J'], b: ['保留弹性，走到哪算哪', 'P'] },
+    { d: 'JP', q: '面对多个选项，你通常？', a: ['尽快定下来，减少不确定', 'J'], b: ['尽量保留选择，再观察', 'P'] },
+    { d: 'JP', q: '完成任务时，你更像？', a: ['提前拆解、按节点完成', 'J'], b: ['临近截止时集中冲刺', 'P'] },
+    { d: 'JP', q: '哪种状态让你更舒服？', a: ['规则清晰、边界明确', 'J'], b: ['灵活变通、随时调整', 'P'] }
+  ];
+  var MBTI_INFO = {
+    INTJ: ['建筑师', '独立、理性、目标感强，喜欢用系统化方式解决问题。'],
+    INTP: ['逻辑学家', '好奇、爱分析，享受拆解复杂概念和寻找底层规律。'],
+    ENTJ: ['指挥官', '果断、有组织力，擅长定目标、整合资源并推动落地。'],
+    ENTP: ['辩论家', '机敏、爱探索新想法，擅长从多个角度挑战既有结论。'],
+    INFJ: ['提倡者', '温和而坚定，重视意义、价值观和深层次的人际连接。'],
+    INFP: ['调停者', '敏感、理想主义，重视真实感受和内心认同的方向。'],
+    ENFJ: ['主人公', '热情、善于鼓舞他人，重视群体氛围和共同成长。'],
+    ENFP: ['竞选者', '外向、富有想象力，喜欢新体验和真诚的情感连接。'],
+    ISTJ: ['物流师', '务实、可靠，重视秩序、事实和可复用的流程。'],
+    ISFJ: ['守卫者', '细致、体贴，擅长照顾具体需求和维护稳定关系。'],
+    ESTJ: ['总经理', '执行力强、重视效率，善于把规则和资源组织起来。'],
+    ESFJ: ['执政官', '热心、重视和谐，擅长协调人际和营造归属感。'],
+    ISTP: ['鉴赏家', '冷静、动手能力强，喜欢在现实中拆解和解决具体问题。'],
+    ISFP: ['探险家', '温和、审美敏锐，重视当下体验和自由表达。'],
+    ESTP: ['企业家', '行动派、反应快，擅长抓住机会并在实践中试错。'],
+    ESFP: ['表演者', '热情、活在当下，擅长带动气氛和享受真实体验。']
+  };
+  IMPL['mbti'] = {
+    render: function () {
+      return {
+        body: '<div class="tc-controls"><span id="mbProg" class="tc-mini">第 1 / 16 题</span></div>' +
+          '<div class="tc-result" id="tcResult" style="min-height:210px"></div>' +
+          '<div id="mbChoices" style="display:flex;flex-direction:column;gap:10px"></div>' +
+          '<div class="tc-note">简版 16 题，仅用于自我了解与娱乐，不作为心理诊断。</div>',
+        foot: '<div class="left"><button class="btn" data-act="prev">上一题</button></div><div class="right"><button class="btn" data-act="restart">重新开始</button></div>'
+      };
+    },
+    mount: function (root, foot) {
+      var idx = 0, answers = new Array(MBTI_Q.length);
+      function show() {
+        root.querySelector('#mbProg').textContent = '第 ' + (idx + 1) + ' / ' + MBTI_Q.length + ' 题';
+        var q = MBTI_Q[idx];
+        setResult('<div class="big" style="font-size:16px;line-height:1.7">' + esc(q.q) + '</div>');
+        root.querySelector('#mbChoices').innerHTML = [['a', 0], ['b', 1]].map(function (x) {
+          var label = q[x[0]][0], active = answers[idx] === q[x[0]][1];
+          return '<button class="btn' + (active ? ' pri' : '') + '" data-mb="' + x[0] + '" style="justify-content:flex-start;text-align:left;min-height:48px">' + String.fromCharCode(65 + x[1]) + '. ' + esc(label) + '</button>';
+        }).join('');
+      }
+      function finish() {
+        var n = { E: 0, I: 0, S: 0, N: 0, T: 0, F: 0, J: 0, P: 0 };
+        answers.forEach(function (k) { if (k && n[k] !== undefined) n[k]++; });
+        var type = (n.E >= n.I ? 'E' : 'I') + (n.S >= n.N ? 'S' : 'N') + (n.T >= n.F ? 'T' : 'F') + (n.J >= n.P ? 'J' : 'P');
+        var info = MBTI_INFO[type] || ['—', ''];
+        var dims = [['E', 'I'], ['S', 'N'], ['T', 'F'], ['J', 'P']];
+        root.querySelector('#mbProg').textContent = '已完成';
+        root.querySelector('#mbChoices').innerHTML = '';
+        setResult('<div class="big">' + type + ' · ' + esc(info[0]) + '</div><div style="line-height:1.8;margin:8px 0 14px">' + esc(info[1]) + '</div><div class="grid">' +
+          dims.map(function (d) { var a = n[d[0]], b = n[d[1]], sum = a + b || 1; return '<div class="kv"><small>' + d[0] + ' ' + a + ' · ' + d[1] + ' ' + b + '</small><b>' + d[0] + ' ' + Math.round(a / sum * 100) + '% / ' + d[1] + ' ' + Math.round(b / sum * 100) + '%</b></div>'; }).join('') +
+          '</div><div class="tc-note">结果由 4 个维度各 4 题统计，倾向接近时仅供参考。</div>');
+      }
+      function choose(k) {
+        answers[idx] = k;
+        if (idx < MBTI_Q.length - 1) { idx++; show(); } else finish();
+      }
+      root.querySelector('#mbChoices').addEventListener('click', function (e) { var b = e.target.closest('[data-mb]'); if (b) choose(MBTI_Q[idx][b.getAttribute('data-mb')][1]); });
+      foot.querySelector('[data-act="prev"]').onclick = function () { if (idx > 0) { idx--; show(); } };
+      foot.querySelector('[data-act="restart"]').onclick = function () { idx = 0; answers = new Array(MBTI_Q.length); show(); };
+      show();
     }
   };
 
