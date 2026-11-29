@@ -825,21 +825,63 @@ def _apply_cookies(data_dir: str, platform: str, window, mode: str) -> tuple[boo
     return logged, was
 
 
+def _probe_after_login_close(platform: str, data_dir: str) -> None:
+    """登录窗关闭后再读一次平台域名 Cookie，补上最后一次登录状态。
+
+    窗口销毁后 pywebview 的 get_cookies() 会返回空列表，不能拿它写“未登录”，
+    否则刚登录成功、用户马上关窗时，状态会被最后一次空读覆盖。这里改用
+    CookieManager 跨平台域名读取；读不到就保持上一次状态不变。
+    """
+    try:
+        from launcher import export_platform_cookies
+    except Exception:
+        return
+    try:
+        exp = export_platform_cookies(platform)
+    except Exception:
+        return
+    if not exp.get("ok"):
+        return
+    names = []
+    for c in exp.get("cookies") or []:
+        try:
+            n = str(c.get("name") or "")
+            if n and n not in names:
+                names.append(n)
+        except Exception:
+            pass
+    if not names:
+        return
+    auth = set(PLATFORMS[platform].get("auth_cookies") or ())
+    if platform == "weibo":
+        # 微博未登录也会下发匿名 SUB/SUBP，登录态必须看 SSOLoginState。
+        logged = "SSOLoginState" in names
+    elif PLATFORMS[platform].get("logged_js"):
+        # 其它需要页面标记的平台不在关闭后猜登录态，避免匿名 Cookie 误报。
+        return
+    else:
+        logged = bool(auth.intersection(names))
+    if logged:
+        _set_state(data_dir, platform, True, names, "login")
+
+
 def _poll(platform: str, data_dir: str, window, mode: str) -> None:
     """轮询登录窗口 Cookie；登录成功或退出成功时更新本机状态。"""
     try:
         while True:
-            # 先读一次 Cookie，再判断窗口是否已关闭：用户可能在退出页清完 Cookie
-            # 后立刻关窗，不能因为先看到 closed 就漏掉最后一次状态同步。
+            # 窗口已关闭时 get_cookies() 往往返回空列表；必须先判断关闭，
+            # 不能把空读当成“退出登录”，否则会覆盖刚登录成功的状态。
+            closed = False
+            try:
+                closed = bool(window.events.closed.is_set())
+            except Exception:
+                pass
+            if closed:
+                break
             try:
                 logged, was = _apply_cookies(data_dir, platform, window, mode)
             except Exception:
                 break
-            try:
-                if window.events.closed.is_set():
-                    break
-            except Exception:
-                pass
             if logged and mode == "login":
                 try:
                     window.set_title("已检测到%s登录 · 关闭窗口即可" % PLATFORMS[platform]["name"])
@@ -853,12 +895,15 @@ def _poll(platform: str, data_dir: str, window, mode: str) -> None:
                 except Exception:
                     pass
                 break
-            time.sleep(1.2)
+            time.sleep(0.6 if mode == "login" else 1.2)
     finally:
         with _LOCK:
             cur = _WINDOWS.get(platform)
             if cur and cur.get("window") is window:
                 _WINDOWS.pop(platform, None)
+        if mode == "login":
+            # 给设置页一个不依赖窗口是否还活着的最终状态
+            _probe_after_login_close(platform, data_dir)
 
 
 def start_login(data_dir: str, platform: str) -> dict:
