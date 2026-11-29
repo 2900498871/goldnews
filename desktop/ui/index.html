@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/ui/style.css?v=20261129ms5">
 <link rel="stylesheet" href="/ui/tools.css?v=20261129tools2">
 <link rel="stylesheet" href="/ui/theme.css?v=20261129theme4">
+<link rel="stylesheet" href="/ui/workspace.css?v=20261129ws1">
 <script>
 (function () {
   var THEMES = ['light','dark','warm','system','ds-day','ds-night'];
@@ -52,16 +53,23 @@
 
   <div class="layout">
     <aside class="sidebar" id="sidebar">
-      <button class="nav on" data-page="cockpit" onclick="go('cockpit')"><span>▦</span>总览</button>
-      <button class="nav" data-page="overview" onclick="go('overview')"><span>◉</span>黄金总览</button>
-      <button class="nav" data-page="stocks" onclick="go('stocks')"><span>◫</span>股市总览</button>
-      <button class="nav" data-page="holding" onclick="go('holding')"><span>◎</span>持仓与交易</button>
-      <button class="nav" data-page="daily" onclick="go('daily')"><span>▤</span>每日新闻</button>
-      <button class="nav" data-page="history" onclick="go('history')"><span>◷</span>时段新闻研判</button>
-      <button class="nav" data-page="multisite" onclick="go('multisite')"><span>▥</span>多平台中心</button>
-      <button class="nav" data-page="tools" onclick="go('tools')"><span>⚒</span>工具中心</button>
-      <button class="nav" data-page="tasks" onclick="go('tasks')"><span>☷</span>任务中心</button>
-      <button class="nav" data-page="settings" onclick="go('settings')"><span>⚙</span>设置</button>
+      <div class="nav-scroll" id="navScroll">
+        <button class="nav on" data-page="workbench" data-menu-key="workbench" onclick="go('workbench')"><span>⌂</span>工作台</button>
+        <button class="nav" data-page="cockpit" data-menu-key="cockpit" onclick="go('cockpit')"><span>▦</span>总览</button>
+        <button class="nav" data-page="overview" data-menu-key="overview" onclick="go('overview')"><span>◉</span>黄金总览</button>
+        <button class="nav" data-page="stocks" data-menu-key="stocks" onclick="go('stocks')"><span>◫</span>股市总览</button>
+        <button class="nav" data-page="holding" data-menu-key="holding" onclick="go('holding')"><span>◎</span>持仓与交易</button>
+        <button class="nav" data-page="daily" data-menu-key="daily" onclick="go('daily')"><span>▤</span>每日新闻</button>
+        <button class="nav" data-page="history" data-menu-key="history" onclick="go('history')"><span>◷</span>时段新闻研判</button>
+        <button class="nav" data-page="multisite" data-menu-key="multisite" onclick="go('multisite')"><span>▥</span>多平台中心</button>
+        <button class="nav" data-page="tools" data-menu-key="tools" onclick="go('tools')"><span>⚒</span>工具中心</button>
+        <button class="nav" data-page="productivity" data-menu-key="productivity" onclick="go('productivity')"><span>⚡</span>效率中心</button>
+        <button class="nav" data-page="assistant" data-menu-key="assistant" onclick="go('assistant')"><span>✦</span>AI 助手</button>
+        <button class="nav" data-page="knowledge" data-menu-key="knowledge" onclick="go('knowledge')"><span>▣</span>知识库</button>
+        <button class="nav" data-page="entertainment" data-menu-key="entertainment" onclick="go('entertainment')"><span>◈</span>娱乐与生活</button>
+        <button class="nav" data-page="tasks" data-menu-key="tasks" onclick="go('tasks')"><span>☷</span>任务中心</button>
+        <button class="nav" data-page="settings" data-menu-key="settings" onclick="go('settings')"><span>⚙</span>设置</button>
+      </div>
       <div class="side-foot">
         <div class="inst-card"><b id="sideKind">Windows 桌面程序</b><small id="sideInst">—</small></div>
         <div class="side-note" id="sideNext">下一次推送 —</div>
@@ -147,6 +155,71 @@
           </div>
         </div>
         <div class="cp-footline"><span>数据可能延迟，报价与研判仅供参考，不构成投资建议</span><span>本地数据 · 不上传持仓与密钥 · 自检 <b id="cpFootCheck">—</b></span></div>
+      </section>
+
+      <!-- 工作台 -->
+      <section class="page" id="page-workbench">
+        <div class="phead ws-head">
+          <div><h2>工作台</h2><p id="wbSub">今天 · 正在读取本机状态</p></div>
+          <div class="acts">
+            <button class="btn sm" onclick="Workspace.toggleLayout()" id="wbEditBtn">编辑布局</button>
+            <button class="btn sm pri" onclick="Workspace.refresh()">刷新</button>
+          </div>
+        </div>
+        <div class="wb-toolbar" id="wbToolbar">
+          <span class="hint">编辑布局：拖动卡片排序，用卡片右上角的 1/2/3 切换跨列，× 隐藏。</span>
+          <button class="btn sm" onclick="Workspace.resetCards()">恢复默认布局</button>
+        </div>
+        <div class="wb-grid" id="wbGrid">
+          <section class="card wb-card" data-card="brief" data-size="2">
+            <div class="ch"><div><h3>今日简报</h3><span class="sub" id="wbBriefDate">—</span></div><div class="wb-card-ops"></div></div>
+            <div id="wbBrief"><div class="empty">正在汇总…</div></div>
+          </section>
+          <section class="card wb-card" data-card="todo" data-size="1">
+            <div class="ch"><div><h3>今日待办</h3><span class="sub" id="wbTodoMeta">—</span></div><div class="wb-card-ops"></div></div>
+            <form class="wb-quick" onsubmit="Workspace.addTodo(event)">
+              <input id="wbTodoInput" placeholder="加一件待办，回车保存" maxlength="200">
+              <button class="btn sm pri" type="submit">添加</button>
+            </form>
+            <div id="wbTodo"><div class="empty">正在读取…</div></div>
+          </section>
+          <section class="card wb-card" data-card="calendar" data-size="2">
+            <div class="ch"><div><h3>日历与日程</h3><span class="sub" id="wbCalMeta">—</span></div><div class="wb-card-ops"></div></div>
+            <div class="wb-cal-wrap"><div id="wbCal" class="wb-minical"></div><div id="wbEvents" class="wb-events"></div></div>
+            <form class="wb-quick" onsubmit="Workspace.addEvent(event)">
+              <input id="wbEventTitle" placeholder="新建日程，例如 15:00 项目复盘" maxlength="200">
+              <input id="wbEventTime" type="datetime-local" class="mini" style="width:190px">
+              <button class="btn sm" type="submit">保存</button>
+            </form>
+          </section>
+          <section class="card wb-card" data-card="quickTools" data-size="1">
+            <div class="ch"><div><h3>快捷工具</h3><span class="sub">两步内完成</span></div><div class="wb-card-ops"></div></div>
+            <div class="wb-quickgrid">
+              <button onclick="Workspace.openCapture()"><b>⌗</b><span>截图</span></button>
+              <button onclick="Workspace.newNote()"><b>✎</b><span>便签</span></button>
+              <button onclick="go('tools')"><b>⚒</b><span>工具库</span></button>
+              <button onclick="Workspace.goTab('assistant')"><b>✦</b><span>问 AI</span></button>
+              <button onclick="Workspace.goTab('productivity','productivity.workflow')"><b>⚡</b><span>工作流</span></button>
+              <button onclick="Workspace.goTab('productivity','productivity.clipboard')"><b>▤</b><span>剪贴板</span></button>
+            </div>
+          </section>
+          <section class="card wb-card" data-card="clipboard" data-size="1">
+            <div class="ch"><div><h3>最近剪贴板</h3><span class="sub">点击复制</span></div><div class="wb-card-ops"></div></div>
+            <div id="wbClip"><div class="empty">正在读取…</div></div>
+          </section>
+          <section class="card wb-card" data-card="workflow" data-size="1">
+            <div class="ch"><div><h3>常用工作流</h3><span class="sub">一键运行</span></div><div class="wb-card-ops"></div></div>
+            <div id="wbFlows"><div class="empty">正在读取…</div></div>
+          </section>
+          <section class="card wb-card" data-card="market" data-size="1">
+            <div class="ch"><div><h3>市场速览</h3><span class="sub">行情退居辅助</span></div><div class="wb-card-ops"></div></div>
+            <div id="wbMarket"><div class="empty">正在读取…</div></div>
+          </section>
+          <section class="card wb-card" data-card="news" data-size="3">
+            <div class="ch"><div><h3>今日要闻</h3><span class="sub">缓存标题，点击进入每日新闻</span></div><div class="wb-card-ops"></div></div>
+            <div id="wbNews"><div class="empty">正在读取…</div></div>
+          </section>
+        </div>
       </section>
 
       <!-- 0 股市总览 -->
@@ -298,10 +371,10 @@
             <button class="btn sm" onclick="exportBackup()">备份全部</button>
             <button class="btn sm pri" id="dlRunBtn" onclick="runDaily()">立即采集并 AI 总结</button></div></div>
         <div class="ktabs" id="dlKind">
-          <button class="ktab on" data-kind="news" onclick="setDailyKind('news')">每日新闻（央视 + 热搜）</button>
-          <button class="ktab" data-kind="brief" onclick="setDailyKind('brief')">每日黄金（资讯与 AI 研判）</button>
-          <button class="ktab" data-kind="stock" onclick="setDailyKind('stock')">每日股市（资讯与 AI 研判）</button>
-          <button class="ktab" data-kind="mil" onclick="setDailyKind('mil')">每日军事新闻（国内 + 国际）</button>
+          <button class="ktab on" data-kind="news" data-tab-key="daily.news" onclick="setDailyKind('news')">每日新闻（央视 + 热搜）</button>
+          <button class="ktab" data-kind="brief" data-tab-key="daily.brief" onclick="setDailyKind('brief')">每日黄金（资讯与 AI 研判）</button>
+          <button class="ktab" data-kind="stock" data-tab-key="daily.stock" onclick="setDailyKind('stock')">每日股市（资讯与 AI 研判）</button>
+          <button class="ktab" data-kind="mil" data-tab-key="daily.mil" onclick="setDailyKind('mil')">每日军事新闻（国内 + 国际）</button>
         </div>
         <div class="fetchbar" id="dlGoldBar" style="display:none"><b>手动操作</b>
           <button class="btn sm" onclick="quickFetch('fetch_news')">立即获取资讯</button>
@@ -460,6 +533,176 @@
         <div class="tc-foot"><span><b>来源索引</b>：小小工具箱 · Your Online Tools · 工具哇 · 查询网；同名工具已合并。</span><span>本机 61 · 联网 25 · 联网工具断网不可用</span></div>
       </section>
 
+      <!-- 效率中心 -->
+      <section class="page" id="page-productivity">
+        <div class="phead"><div><h2>效率中心</h2><p>把工具、AI、文件、邮件与会议串起来 · 页签可在设置中单独关闭</p></div>
+          <div class="acts"><span class="tag blue" id="prodTag">6 个页签</span></div></div>
+        <div class="ws-tabs" id="prodTabs"></div>
+
+        <div class="ws-pane" data-pane="productivity.workflow">
+          <div class="wf-shell">
+            <aside class="wf-lib">
+              <div class="wf-lib-head"><b>节点库</b><input id="wfNodeSearch" placeholder="搜索节点" oninput="Workspace.filterNodes(this.value)"></div>
+              <div id="wfLib"></div>
+              <div class="hint">拖拽或点击节点加入画布。只允许受控节点，不执行 shell / Python。</div>
+            </aside>
+            <div class="wf-main">
+              <div class="wf-toolbar">
+                <select id="wfSelect" class="mini" onchange="Workspace.openWorkflow(this.value)"></select>
+                <button class="btn sm" onclick="Workspace.newWorkflow()">新建</button>
+                <button class="btn sm" onclick="Workspace.saveWorkflow(true)">保存</button>
+                <button class="btn sm" onclick="Workspace.validateWorkflow()">校验</button>
+                <button class="btn sm pri" onclick="Workspace.runWorkflow('')">运行全部</button>
+                <button class="btn sm" onclick="Workspace.runWorkflow('selected')">运行选中</button>
+                <button class="btn sm" onclick="Workspace.undo()">撤销</button>
+                <button class="btn sm" onclick="Workspace.redo()">重做</button>
+                <button class="btn sm" onclick="Workspace.zoomBy(-0.1)">−</button>
+                <span class="wf-zoom" id="wfZoom">100%</span>
+                <button class="btn sm" onclick="Workspace.zoomBy(0.1)">＋</button>
+                <button class="btn sm" onclick="Workspace.fitCanvas()">适应</button>
+                <button class="btn sm" onclick="Workspace.importFlow()">导入</button>
+                <button class="btn sm" onclick="Workspace.exportFlow()">导出</button>
+              </div>
+              <div class="wf-canvas-wrap" id="wfCanvasWrap">
+                <div class="wf-canvas" id="wfCanvas">
+                  <svg class="wf-edges" id="wfEdges"></svg>
+                  <div class="wf-nodes" id="wfNodes"></div>
+                </div>
+                <div class="wf-status" id="wfStatus">选择左侧模板开始</div>
+              </div>
+              <div class="wf-log" id="wfLog"><div class="hint">运行日志会显示在这里</div></div>
+            </div>
+            <aside class="wf-props" id="wfProps"><div class="hint">选中节点后在这里编辑名称、参数和失败策略。</div></aside>
+          </div>
+        </div>
+
+        <div class="ws-pane" data-pane="productivity.clipboard">
+          <div class="card">
+            <div class="ch"><h3>剪贴板历史</h3><span class="sub">自动记录文本（最多 200 条）</span>
+              <div class="acts"><button class="btn sm" onclick="Workspace.readClipboard()">读取当前剪贴板</button>
+                <button class="btn sm" onclick="Workspace.toggleClipboardPause(this)" id="clipPauseBtn">暂停记录</button>
+                <button class="btn sm" onclick="Workspace.clearClipboard()">清空</button></div></div>
+            <div class="ws-filter"><input id="clipSearch" placeholder="搜索剪贴板" oninput="Workspace.loadClipboard()"><select id="clipKind" class="mini" onchange="Workspace.loadClipboard()"><option value="">全部类型</option><option value="text">文本</option><option value="file">文件路径</option></select></div>
+            <div id="clipList"><div class="empty">正在读取…</div></div>
+          </div>
+        </div>
+
+        <div class="ws-pane" data-pane="productivity.capture">
+          <div class="grid2">
+            <div class="card"><div class="ch"><h3>截图</h3><span class="sub">本机全屏截图 · 不上传</span></div>
+              <p class="hint">当前版本先提供全屏截图与本地保存；区域截图可先用系统截图工具，再把文件路径导入 OCR。</p>
+              <div class="btnrow"><button class="btn pri" onclick="Workspace.captureScreen()">截取全屏</button><button class="btn" onclick="Workspace.ocrPath()">识别图片文字</button></div>
+              <div id="capPreview" class="cap-preview"><div class="empty">尚未截图</div></div>
+            </div>
+            <div class="card"><div class="ch"><h3>OCR 结果</h3><span class="sub">可编辑后复制</span></div>
+              <textarea id="capOcr" class="ws-textarea" placeholder="识别结果会出现在这里"></textarea>
+              <div class="btnrow"><button class="btn sm" onclick="Workspace.copyText(document.getElementById('capOcr').value)">复制结果</button></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="ws-pane" data-pane="productivity.files">
+          <div class="card"><div class="ch"><h3>批量重命名</h3><span class="sub">先预览，再执行；不会永久删除</span></div>
+            <div class="form gridform">
+              <label>目录</label><input id="fileDir" placeholder="D:\照片\待整理">
+              <label>前缀</label><input id="filePrefix" placeholder="旅行">
+              <label>后缀</label><input id="fileSuffix" placeholder="选填">
+              <label>起始序号</label><input id="fileStart" type="number" value="1">
+              <label>只处理扩展名</label><input id="fileExt" placeholder=".jpg">
+              <label>文件名带日期 <input id="fileUseDate" type="checkbox"></label>
+              <div></div>
+            </div>
+            <div class="btnrow"><button class="btn pri" onclick="Workspace.previewRename()">预览</button><button class="btn" onclick="Workspace.execRename()">执行重命名</button></div>
+            <div id="filePreview" class="ws-list"><div class="empty">预览结果会显示在这里</div></div>
+          </div>
+        </div>
+
+        <div class="ws-pane" data-pane="productivity.mail">
+          <div class="grid2">
+            <div class="card"><div class="ch"><h3>写邮件</h3><span class="sub">复用 SMTP 配置 · 发送前人工确认</span></div>
+              <div class="form"><label>收件人</label><input id="mailTo" placeholder="a@example.com"><label>抄送</label><input id="mailCc" placeholder="选填"><label>主题</label><input id="mailSubject"><label>正文</label><textarea id="mailBody" class="ws-textarea" rows="8"></textarea></div>
+              <div class="btnrow"><button class="btn" onclick="Workspace.saveMailDraft()">保存草稿</button><button class="btn" onclick="Workspace.aiDraftMail()">AI 起草</button><button class="btn pri" onclick="Workspace.sendMail()">确认发送</button></div>
+              <div class="hint" id="mailState"></div>
+            </div>
+            <div class="card"><div class="ch"><h3>草稿与发送记录</h3><span class="sub">只存本机</span></div><div id="mailDrafts"><div class="empty">暂无草稿</div></div></div>
+          </div>
+        </div>
+
+        <div class="ws-pane" data-pane="productivity.meeting">
+          <div class="grid2">
+            <div class="card"><div class="ch"><h3>会议记录</h3><span class="sub">只走本地 whisper.cpp</span></div>
+              <p class="hint">录音文件放到本机后选择路径；转写调用本地 whisper-cli.exe，音频不离开本机。当前版本不内置麦克风录音，避免无依赖时假报成功。</p>
+              <div class="form"><label>音频文件</label><input id="meetAudio" placeholder="D:\录音\会议.wav"><label>whisper-cli.exe</label><input id="meetExe" placeholder="D:\whisper\whisper-cli.exe"><label>模型文件</label><input id="meetModel" placeholder="D:\whisper\models\ggml-base.bin"><label>会议标题</label><input id="meetTitle" placeholder="项目复盘"></div>
+              <div class="btnrow"><button class="btn pri" onclick="Workspace.transcribeMeeting()">本地转写</button><button class="btn" onclick="Workspace.summarizeMeeting()">AI 摘要</button><button class="btn" onclick="Workspace.saveMeeting()">保存纪要</button></div>
+              <div class="hint" id="meetState"></div>
+            </div>
+            <div class="card"><div class="ch"><h3>转写与纪要</h3><span class="sub">AI 生成，需核对</span></div><textarea id="meetTranscript" class="ws-textarea" rows="9" placeholder="转写文本"></textarea><textarea id="meetSummary" class="ws-textarea" rows="7" placeholder="纪要摘要"></textarea></div>
+          </div>
+          <div class="card mt"><div class="ch"><h3>历史会议纪要</h3><span class="sub">只存本机 · 按时间倒序</span></div><div id="meetList" class="ws-list"><div class="empty">还没有保存的会议纪要</div></div></div>
+        </div>
+      </section>
+
+      <!-- AI 助手 -->
+      <section class="page" id="page-assistant">
+        <div class="phead"><div><h2>AI 助手</h2><p>读当前页、剪贴板、待办与本地知识库 · 不自动上传，不自动执行危险动作</p></div>
+          <div class="acts"><button class="btn sm" onclick="Workspace.newChat()">新建会话</button><span class="tag line" id="aiUsage">本日用量 —</span></div></div>
+        <div class="ai-shell">
+          <aside class="ai-side"><div class="ai-side-head"><b>会话</b><input id="aiSearch" placeholder="搜索" oninput="Workspace.renderConversations()"></div><div id="aiConvos"></div></aside>
+          <div class="ai-main">
+            <div class="ai-context">
+              <label><input type="checkbox" id="ctxPage" checked> 当前页面</label>
+              <label><input type="checkbox" id="ctxClip"> 剪贴板</label>
+              <label><input type="checkbox" id="ctxTodo" checked> 今日待办</label>
+              <label><input type="checkbox" id="ctxKnowledge" checked> 知识库</label>
+              <span class="hint">只随本轮消息发送，界面会标注来源</span>
+            </div>
+            <div class="ai-messages" id="aiMessages"><div class="empty">问我任何工作上的事，或让我总结剪贴板、查知识库。</div></div>
+            <div class="ai-compose"><textarea id="aiInput" placeholder="Ctrl+Enter 发送"></textarea><div class="ai-actions"><span class="hint" id="aiHint"></span><button class="btn" onclick="Workspace.stopAi()">停止</button><button class="btn pri" onclick="Workspace.sendAi()">发送</button></div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 知识库 -->
+      <section class="page" id="page-knowledge">
+        <div class="phead"><div><h2>知识库</h2><p>本地文档检索与问答 · 回答附出处</p></div><div class="acts"><span class="tag blue" id="kbCount">—</span></div></div>
+        <div class="ws-tabs" id="kbTabs"></div>
+        <div class="ws-pane" data-pane="knowledge.docs">
+          <div class="card">
+            <div class="ch"><h3>文档库</h3><span class="sub">PDF / Word / Markdown / TXT / HTML · 单文件 50MB</span></div>
+            <div class="ws-filter"><input id="kbPath" placeholder="输入本机文件绝对路径，例如 D:\资料\手册.pdf"><input id="kbCollection" placeholder="集合，默认「我的文档」" style="width:190px"><button class="btn sm pri" onclick="Workspace.importKnowledge()">导入并索引</button><button class="btn sm" onclick="Workspace.loadKnowledge()">刷新</button></div>
+            <div class="hint">扫描版 PDF 需要 OCR，本期未接入，会明确提示；不会静默失败。</div>
+            <div id="kbDocs"><div class="empty">正在读取…</div></div>
+          </div>
+        </div>
+        <div class="ws-pane" data-pane="knowledge.ask">
+          <div class="grid2">
+            <div class="card"><div class="ch"><h3>知识问答</h3><span class="sub">Top 5 片段 · 带文件名</span></div><div class="form"><label>问题</label><textarea id="kbQuestion" class="ws-textarea" rows="4" placeholder="例如：这份手册里的报销流程是什么？"></textarea></div><div class="btnrow"><button class="btn pri" onclick="Workspace.askKnowledge()">检索并回答</button></div></div>
+            <div class="card"><div class="ch"><h3>回答与出处</h3><span class="sub">本地检索 + DeepSeek</span></div><div id="kbAnswer" class="note">回答会显示在这里。</div><div id="kbSources" class="ws-list"></div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 娱乐与生活 -->
+      <section class="page" id="page-entertainment">
+        <div class="phead"><div><h2>娱乐与生活</h2><p>游戏库、存档备份、截图墙 · 只读游戏目录，不改安装文件</p></div><div class="acts"><span class="tag blue" id="gameTag">—</span></div></div>
+        <div class="ws-tabs" id="gameTabs"></div>
+        <div class="ws-pane" data-pane="entertainment.games">
+          <div class="card">
+            <div class="ch"><h3>游戏库</h3><span class="sub">Steam 本地清单扫描 · 不要求登录 Steam</span>
+              <div class="acts"><button class="btn sm pri" onclick="Workspace.scanGames()">扫描 Steam</button><button class="btn sm" onclick="Workspace.toggleGameAdd()">手动添加</button><button class="btn sm" onclick="Workspace.loadGames()">刷新</button></div></div>
+            <div id="gameAdd" class="game-add" style="display:none">
+              <div class="form gridform"><label>名称</label><input id="gameName" placeholder="游戏名"><label>exe 路径</label><input id="gameExe" placeholder="D:\Games\xxx\xxx.exe"><label>安装目录</label><input id="gameInstall" placeholder="D:\Games\xxx"><label>存档目录/文件（逗号分隔）</label><input id="gameSaves" placeholder="D:\Games\xxx\save"><label>封面路径</label><input id="gameCover" placeholder="选填"><button class="btn sm pri" onclick="Workspace.addGame()">添加</button></div>
+            </div>
+            <div class="ws-filter"><input id="gameSearch" placeholder="搜索游戏" oninput="Workspace.renderGames()"><select id="gameFilter" class="mini" onchange="Workspace.renderGames()"><option value="all">全部</option><option value="recent">最近玩过</option><option value="idle">久未打开</option><option value="nobackup">未备份存档</option></select></div>
+            <div id="gameList"><div class="empty">点「扫描 Steam」开始，或手动添加本地游戏。</div></div>
+          </div>
+          <div class="card mt"><div class="ch"><h3>截图墙</h3><span class="sub">导入截图目录 · 收藏与打开原图</span></div>
+            <div class="ws-filter"><select id="shotGame" class="mini" onchange="Workspace.loadScreenshots()"></select><input id="shotFolder" placeholder="截图目录绝对路径"><button class="btn sm" onclick="Workspace.importScreenshots()">导入截图</button><button class="btn sm" onclick="Workspace.loadScreenshots()">刷新</button></div>
+            <div id="shotWall" class="shot-wall"><div class="empty">尚未导入截图</div></div>
+          </div>
+        </div>
+      </section>
+
       <!-- 5.8 任务中心 -->
       <section class="page" id="page-tasks">
         <div class="phead"><div><h2>任务中心</h2><p id="taskSub">定时任务、即将执行与失败记录 · 调度器每 15 秒检查一次</p></div>
@@ -519,6 +762,13 @@
             <div class="r"><button class="sw on" id="masterSw" onclick="toggleMaster(this)"><i></i></button></div></div>
           <div class="row"><div><div class="t">本端标识</div><div class="d" id="setInst">—</div></div><div class="r"><span class="tag line" id="setPort">—</span></div></div>
           <div class="row"><div><div class="t">密钥安全存储</div><div class="d" id="setSecBackend">—</div></div><div class="r"><span class="tag down">仅本端</span></div></div>
+        </div>
+
+        <div class="card mt" id="menuSettingsCard">
+          <div class="ch"><h3>菜单与页签设置</h3><span class="sub">启用的显示，停用的不显示；停用不会删除数据</span><span class="tag blue" id="menuPrefsTag">—</span></div>
+          <div class="ws-filter"><input id="menuSearch" placeholder="搜索菜单、页签或说明" oninput="Workspace.renderMenuSettings()"><button class="btn sm" onclick="Workspace.expandAllMenus(true)">全部展开</button><button class="btn sm" onclick="Workspace.expandAllMenus(false)">全部收起</button><button class="btn sm" onclick="Workspace.resetPrefs()">全部恢复默认</button></div>
+          <div id="menuTree" class="menu-tree"><div class="empty">正在读取菜单配置…</div></div>
+          <div class="hint mt">「设置」锁定不可停用；关闭父菜单会保留子页签状态，全部页签关闭时父菜单自动隐藏。保存 300ms 防抖，失败会回滚。</div>
         </div>
 
         <div class="card mt" id="appearanceCard">
@@ -947,6 +1197,7 @@
 
 <script>window.__GD_TOKEN__ = "__GD_TOKEN__";</script>
 <script src="/ui/app.js?v=20261129ms5"></script>
+<script src="/ui/workspace.js?v=20261129ws1"></script>
 <script src="/ui/tools.js?v=20261129tools2"></script>
 <script src="/ui/theme.js?v=20261129theme1"></script>
 </body>

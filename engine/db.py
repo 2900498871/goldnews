@@ -11,7 +11,7 @@ from datetime import timedelta
 
 from .util import iso_bj, now_bj, short_hash
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS instance_meta (
@@ -108,6 +108,79 @@ CREATE TABLE IF NOT EXISTS digest_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, period TEXT, start_date TEXT, end_date TEXT,
   label TEXT, days INTEGER, path TEXT, ai_available INTEGER, mailed INTEGER, status TEXT,
   created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS todo_project (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, color TEXT, description TEXT,
+  archived INTEGER DEFAULT 0, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS todo (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, notes TEXT, project_id INTEGER,
+  priority TEXT DEFAULT 'P2', important INTEGER DEFAULT 0, urgent INTEGER DEFAULT 0,
+  due_at TEXT, remind_at TEXT, repeat TEXT DEFAULT 'none', status TEXT DEFAULT 'todo',
+  tags TEXT, created_at TEXT, updated_at TEXT, completed_at TEXT, sort_order INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_todo_due ON todo(status, due_at);
+CREATE TABLE IF NOT EXISTS todo_subtask (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, todo_id INTEGER, title TEXT, done INTEGER DEFAULT 0,
+  sort_order INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS calendar_event (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, start_at TEXT, end_at TEXT,
+  all_day INTEGER DEFAULT 0, location TEXT, notes TEXT, color TEXT,
+  remind_offsets TEXT, repeat TEXT, todo_id INTEGER, created_at TEXT, updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_event_start ON calendar_event(start_at);
+CREATE TABLE IF NOT EXISTS note (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, content TEXT, color TEXT DEFAULT 'yellow',
+  pinned INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS clipboard_item (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT DEFAULT 'text', content TEXT,
+  preview TEXT, path TEXT, sensitive INTEGER DEFAULT 0, favorite INTEGER DEFAULT 0,
+  pinned INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_clipboard_time ON clipboard_item(created_at);
+CREATE TABLE IF NOT EXISTS workflow_template (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, description TEXT, graph_json TEXT,
+  version INTEGER DEFAULT 1, created_at TEXT, updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS workflow_run (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, template_id INTEGER, status TEXT, started_at TEXT,
+  finished_at TEXT, node_runs_json TEXT, result_json TEXT, error TEXT
+);
+CREATE TABLE IF NOT EXISTS games (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, appid TEXT, platform TEXT DEFAULT 'steam',
+  install_path TEXT, exe_path TEXT, cover_path TEXT, save_paths_json TEXT,
+  mod_paths_json TEXT, hidden INTEGER DEFAULT 0, created_at TEXT, last_played_at TEXT,
+  total_seconds INTEGER DEFAULT 0, auto_backup INTEGER DEFAULT 0, save_keep INTEGER DEFAULT 5
+);
+CREATE INDEX IF NOT EXISTS idx_games_appid ON games(appid);
+CREATE TABLE IF NOT EXISTS game_saves (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, game_id INTEGER, file_path TEXT, size INTEGER,
+  sha256 TEXT, note TEXT, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS game_sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, game_id INTEGER, started_at TEXT, ended_at TEXT,
+  seconds INTEGER DEFAULT 0, estimated INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS game_screenshots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, game_id INTEGER, path TEXT, thumb_path TEXT,
+  tags TEXT, favorite INTEGER DEFAULT 0, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS ai_conversation (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, created_at TEXT, updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS ai_message (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER, role TEXT, content TEXT,
+  sources_json TEXT, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS mail_draft (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, subject TEXT, body TEXT, to_addr TEXT, cc_addr TEXT,
+  status TEXT DEFAULT 'draft', created_at TEXT, updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS meeting_record (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, audio_path TEXT, transcript TEXT,
+  summary TEXT, todos_json TEXT, created_at TEXT, updated_at TEXT
 );
 """
 

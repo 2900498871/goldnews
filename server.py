@@ -17,6 +17,7 @@ import threading
 import time
 import traceback
 import urllib.parse
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socketserver import TCPServer
 
@@ -47,6 +48,11 @@ from engine.pipeline import Pipeline  # noqa: E402
 from engine.renderer import render_history, mail_prefix  # noqa: E402
 from engine.scheduler import Scheduler  # noqa: E402
 from engine.util import DISCLAIMER, get_logger, iso_bj  # noqa: E402
+from engine.workspace import (UIPrefs, WorkStore, ClipboardWatcher, KnowledgeStore,  # noqa: E402
+                              GameStore, AssistantStore, capture_screen, ocr_image,
+                              file_preview_rename, file_execute_rename, save_mail_draft,
+                              list_mail_drafts, send_mail, list_meetings, save_meeting,
+                              transcribe_local)
 
 
 def _sync_site_platform_state(inst, site: str) -> dict:
@@ -148,6 +154,14 @@ class Instance:
         self.merge_lock = threading.Lock()
         self.merge_state = {"running": False, "phase": "", "message": "", "percent": 0,
                             "detail": "", "started_at": "", "finished_at": "", "error": ""}
+        self.ui_prefs = UIPrefs(self.data_dir)
+        self.work = WorkStore(self.db, self.data_dir, self.pipeline.ai,
+                              self.pipeline.mailer, self.log)
+        self.knowledge = KnowledgeStore(self.data_dir, self.pipeline.ai)
+        self.games = GameStore(self.db, self.data_dir, self.log)
+        self.assistant = AssistantStore(self.db, self.pipeline.ai, self.knowledge)
+        self.clipboard_watcher = ClipboardWatcher(self.work, self.log)
+        self.clipboard_watcher.start()
         from engine.daily import DailyService
         # 「每日资讯」的素材就是「资讯与 AI 研判」页的内容：生成前先跑一次该页的新闻采集
         self.daily = DailyService(
@@ -173,6 +187,186 @@ class Instance:
                 except Exception:
                     p["extra"] = {}
         return s
+
+    def workspace_get(self, p: str, q: dict):
+        """新增模块的 GET 路由；未命中返回 None，交回原有路由。"""
+        qq = {k: (v or [""])[0] for k, v in q.items()}
+        if p == "/api/ui/prefs":
+            return {"ok": True, "prefs": self.ui_prefs.get()}
+        if p == "/api/workbench/summary":
+            return self.work.summary()
+        if p == "/api/todos":
+            return {"ok": True, "todos": self.work.list_todos(qq.get("view") or "today")}
+        if p == "/api/events":
+            return {"ok": True, "events": self.work.list_events(qq.get("start") or "", qq.get("end") or "")}
+        if p == "/api/notes":
+            return {"ok": True, "notes": self.work.list_notes(qq.get("q") or "")}
+        if p == "/api/clipboard":
+            return {"ok": True, "items": self.work.list_clipboard(
+                qq.get("q") or "", qq.get("kind") or "", int(qq.get("limit") or 60)),
+                "paused": self.clipboard_watcher.paused}
+        if p == "/api/workflows":
+            return {"ok": True, "workflows": self.work.list_workflows()}
+        m = re.match(r"^/api/workflows/(\d+)$", p)
+        if m:
+            return self.work.get_workflow(int(m.group(1)))
+        if p == "/api/knowledge/docs":
+            return {"ok": True, "docs": self.knowledge.list_docs(qq.get("collection") or ""),
+                    "collections": self.knowledge.collections()}
+        if p == "/api/knowledge/search":
+            return {"ok": True, "hits": self.knowledge.search(qq.get("q") or "", int(qq.get("limit") or 8))}
+        if p == "/api/knowledge/collections":
+            return {"ok": True, "collections": self.knowledge.collections()}
+        if p == "/api/games":
+            return self.games.list_games()
+        m = re.match(r"^/api/games/(\d+)/screenshots$", p)
+        if m:
+            return {"ok": True, "screenshots": self.games.screenshots(int(m.group(1)))}
+        if p == "/api/games/screenshots":
+            return {"ok": True, "screenshots": self.games.screenshots()}
+        if p == "/api/mail/drafts":
+            return {"ok": True, "drafts": list_mail_drafts(self.db)}
+        if p == "/api/meetings":
+            return {"ok": True, "meetings": list_meetings(self.db)}
+        if p == "/api/assistant/conversations":
+            return {"ok": True, "conversations": self.assistant.list_conversations()}
+        m = re.match(r"^/api/assistant/conversations/(\d+)/messages$", p)
+        if m:
+            return {"ok": True, "messages": self.assistant.messages(int(m.group(1)))}
+        return None
+
+    def workspace_post(self, p: str, body: dict):
+        """新增模块的 POST 路由；未命中返回 None。"""
+        b = body or {}
+        if p == "/api/ui/prefs":
+            prefs = self.ui_prefs.update(b.get("prefs") if isinstance(b.get("prefs"), dict) else b)
+            return {"ok": True, "prefs": prefs, "message": "已保存"}
+        if p == "/api/ui/prefs/reset":
+            return {"ok": True, "prefs": self.ui_prefs.reset(), "message": "已恢复默认"}
+        if p == "/api/todos":
+            return self.work.add_todo(b)
+        m = re.match(r"^/api/todos/(\d+)$", p)
+        if m:
+            tid = int(m.group(1))
+            if b.get("op") == "delete":
+                return self.work.delete_todo(tid)
+            return self.work.update_todo(tid, b)
+        if p == "/api/todos/subtask" or p == "/api/todos/subtasks":
+            if b.get("op") == "toggle":
+                return self.work.toggle_subtask(int(b.get("id") or 0), bool(b.get("done")))
+            return self.work.add_subtask(int(b.get("todo_id") or 0), str(b.get("title") or ""))
+        if p == "/api/events":
+            return self.work.add_event(b)
+        m = re.match(r"^/api/events/(\d+)$", p)
+        if m:
+            eid = int(m.group(1))
+            if b.get("op") == "delete":
+                return self.work.delete_event(eid)
+            return self.work.update_event(eid, b)
+        if p == "/api/notes":
+            return self.work.add_note(b)
+        m = re.match(r"^/api/notes/(\d+)$", p)
+        if m:
+            nid = int(m.group(1))
+            if b.get("op") == "delete":
+                return self.work.delete_note(nid)
+            return self.work.update_note(nid, b)
+        if p == "/api/clipboard":
+            return self.work.add_clipboard(str(b.get("content") or ""), str(b.get("kind") or "text"))
+        if p == "/api/clipboard/read":
+            txt = ClipboardWatcher.read_text()
+            if not txt.strip():
+                return {"ok": False, "message": "剪贴板里没有文本"}
+            return self.work.add_clipboard(txt, "text")
+        if p == "/api/clipboard/pause":
+            self.clipboard_watcher.paused = bool(b.get("paused"))
+            return {"ok": True, "paused": self.clipboard_watcher.paused}
+        if p == "/api/clipboard/clear":
+            return self.work.clear_clipboard()
+        m = re.match(r"^/api/clipboard/(\d+)$", p)
+        if m:
+            cid = int(m.group(1))
+            if b.get("op") == "delete":
+                return self.work.delete_clipboard(cid)
+            return self.work.set_clipboard_flag(cid, str(b.get("field") or ""), bool(b.get("value")))
+        if p == "/api/workflows":
+            return self.work.save_workflow(int(b.get("id") or 0), b)
+        m = re.match(r"^/api/workflows/(\d+)$", p)
+        if m:
+            wid = int(m.group(1))
+            if b.get("op") == "delete":
+                return self.work.delete_workflow(wid)
+            return self.work.save_workflow(wid, b)
+        m = re.match(r"^/api/workflows/(\d+)/run$", p)
+        if m:
+            return self.work.run_workflow(int(m.group(1)), str(b.get("node_id") or ""))
+        if p == "/api/knowledge/import":
+            return self.knowledge.import_file(str(b.get("path") or ""), str(b.get("collection") or "我的文档"))
+        if p == "/api/knowledge/ask":
+            return self.knowledge.ask(str(b.get("question") or ""), int(b.get("top_k") or 5))
+        m = re.match(r"^/api/knowledge/docs/(\d+)$", p)
+        if m:
+            return self.knowledge.delete_doc(int(m.group(1)))
+        if p == "/api/assistant/chat":
+            return self.assistant.chat(int(b.get("conversation_id") or 0), str(b.get("message") or ""),
+                                       b.get("context") if isinstance(b.get("context"), dict) else {})
+        if p == "/api/assistant/conversations":
+            return self.assistant.new_conversation(str(b.get("title") or "新对话"))
+        m = re.match(r"^/api/assistant/conversations/(\d+)$", p)
+        if m:
+            return self.assistant.delete_conversation(int(m.group(1)))
+        if p == "/api/games/scan":
+            return self.games.scan_steam()
+        if p == "/api/games":
+            return self.games.add_game(b)
+        m = re.match(r"^/api/games/(\d+)$", p)
+        if m and b.get("op") == "delete":
+            return self.games.delete_game(int(m.group(1)))
+        if m:
+            return self.games.update_game(int(m.group(1)), b)
+        m = re.match(r"^/api/games/(\d+)/launch$", p)
+        if m:
+            return self.games.launch(int(m.group(1)))
+        m = re.match(r"^/api/games/(\d+)/open$", p)
+        if m:
+            return self.games.open_path(int(m.group(1)), str(b.get("mode") or "install"))
+        m = re.match(r"^/api/games/(\d+)/save/backup$", p)
+        if m:
+            return self.games.backup_save(int(m.group(1)), str(b.get("note") or ""))
+        m = re.match(r"^/api/games/(\d+)/save/restore$", p)
+        if m:
+            return self.games.restore_save(int(m.group(1)), int(b.get("save_id") or 0), bool(b.get("confirm")))
+        m = re.match(r"^/api/games/(\d+)/screenshots/import$", p)
+        if m:
+            return self.games.import_screenshots(int(m.group(1)), str(b.get("folder") or ""))
+        m = re.match(r"^/api/games/screenshots/(\d+)/favorite$", p)
+        if m:
+            return self.games.toggle_favorite(int(m.group(1)), bool(b.get("favorite")))
+        if p == "/api/capture/screen":
+            return capture_screen(self.data_dir, str(b.get("mode") or "full"))
+        if p == "/api/capture/ocr":
+            return ocr_image(str(b.get("path") or ""))
+        if p == "/api/files/rename/preview":
+            return file_preview_rename(str(b.get("folder") or ""), str(b.get("prefix") or ""),
+                                       str(b.get("suffix") or ""), int(b.get("start") or 1),
+                                       str(b.get("ext") or ""), bool(b.get("use_date")))
+        if p == "/api/files/rename":
+            return file_execute_rename(b.get("items") if isinstance(b.get("items"), list) else [])
+        if p == "/api/mail/draft":
+            return save_mail_draft(self.db, b)
+        if p == "/api/mail/send":
+            return send_mail(self.pipeline.mailer, b)
+        if p == "/api/meeting/save":
+            return save_meeting(self.db, b)
+        if p == "/api/meeting/transcribe":
+            cfg = self.cfg.get().get("workspace", {}) or {}
+            d = b.get("config") if isinstance(b.get("config"), dict) else {}
+            return transcribe_local(str(d.get("whisper_exe") or cfg.get("whisper_exe") or ""),
+                                    str(d.get("whisper_model") or cfg.get("whisper_model") or ""),
+                                    str(b.get("audio") or ""),
+                                    os.path.join(self.data_dir, "meetings",
+                                                 datetime.now().strftime("%Y%m%d")))
+        return None
 
 
 def _json(handler, data, code=200):
@@ -236,6 +430,26 @@ def make_handler(inst: Instance):
         def _deny_token(self):
             _json(self, {"ok": False, "message": "需要访问令牌：请在启动日志给出的带 token 链接打开"}, 401)
 
+        def _media(self, path: str):
+            """只读本端 data 目录内的图片，供截图/缩略图预览。"""
+            p = os.path.abspath(path or "")
+            root = os.path.abspath(inst.data_dir)
+            if not p.startswith(root + os.sep) or not os.path.isfile(p):
+                return self.send_error(404)
+            ext = os.path.splitext(p)[1].lower()
+            ctype = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                     ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp"}.get(ext)
+            if not ctype:
+                return self.send_error(404)
+            with open(p, "rb") as f:
+                body = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_GET(self):
             u = urllib.parse.urlsplit(self.path)
             p, q = u.path, urllib.parse.parse_qs(u.query)
@@ -246,8 +460,13 @@ def make_handler(inst: Instance):
                     return self._static("index.html")
                 if p.startswith("/ui/"):
                     return self._static(p[4:])
+                if p == "/api/media":
+                    return self._media((q.get("path") or [""])[0])
                 if p == "/api/state":
                     return _json(self, inst.state())
+                ws = inst.workspace_get(p, q)
+                if ws is not None:
+                    return _json(self, ws)
                 if p == "/api/stocks/overview":
                     from engine.stocks import overview as stocks_overview
                     force = str((q.get("force") or ["0"])[0]).lower() in ("1", "true", "yes")
@@ -361,13 +580,16 @@ def make_handler(inst: Instance):
                 return self._deny_token()
             try:
                 # 仅允许本机调用：给无控制台的 exe 提供干净退出入口；平台登录和多平台内容只在本机
-                if p in ("/api/shutdown", "/api/window") or p.startswith("/api/platforms/") or p.startswith("/api/multisite/") or p.startswith("/api/tools/") or p.startswith("/api/sync/"):
+                if p in ("/api/shutdown", "/api/window") or p.startswith("/api/platforms/") or p.startswith("/api/multisite/") or p.startswith("/api/tools/") or p.startswith("/api/sync/") or p.startswith("/api/games/") or p.startswith("/api/capture/") or p.startswith("/api/files/") or p.startswith("/api/mail/"):
                     if self.client_address[0] not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
                         return _json(self, {"ok": False, "message": "仅允许本机操作"}, 403)
                     origin = self.headers.get("Origin") or ""
                     if origin and not (origin.startswith("http://127.0.0.1:") or
                                        origin.startswith("http://localhost:")):
                         return _json(self, {"ok": False, "message": "来源不被允许"}, 403)
+                ws = inst.workspace_post(p, body)
+                if ws is not None:
+                    return _json(self, ws)
                 if p.startswith("/api/sync/"):
                     if p == "/api/sync/settings":
                         auto = bool(body.get("auto_sync"))
