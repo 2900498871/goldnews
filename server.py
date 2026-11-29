@@ -274,10 +274,10 @@ def make_handler(inst: Instance):
                         (q.get("title") or [""])[0]))
                 if p == "/api/platforms/status":
                     from engine.platforms import status as platform_status
-                    return _json(self, platform_status(inst.data_dir))
+                    return _json(self, platform_status(inst.data_dir, inst.cfg.get()))
                 if p == "/api/multisite/sites":
                     from engine.multisite import sites as multisite_sites
-                    return _json(self, multisite_sites())
+                    return _json(self, multisite_sites(inst.cfg.get()))
                 if p == "/api/tools/catalog":
                     from engine.tools import catalog as tools_catalog
                     return _json(self, {"ok": True, "catalog": tools_catalog(inst.ui_dir)})
@@ -359,6 +359,15 @@ def make_handler(inst: Instance):
                     platform = str(body.get("platform") or "").strip()
                     if not platform:
                         return _json(self, {"ok": False, "message": "缺少平台参数"}, 400)
+                    # 登录入口与多平台卡片共用逐平台开关；退出/清除仍允许调用
+                    if p in ("/api/platforms/login_password", "/api/platforms/login_sms",
+                             "/api/platforms/login_code", "/api/platforms/login_qr",
+                             "/api/platforms/login_official"):
+                        from engine.multisite import login_enabled_map
+                        enabled = login_enabled_map(inst.cfg.get())
+                        if platform in enabled and not enabled.get(platform):
+                            return _json(self, {"ok": False, "code": "disabled",
+                                                "message": "该平台已在设置中关闭"})
                     if p == "/api/platforms/login_password":
                         r = start_password_login(inst.data_dir, platform,
                                                  str(body.get("username") or ""),
@@ -380,12 +389,36 @@ def make_handler(inst: Instance):
                     else:
                         return _json(self, {"ok": False, "message": "未知平台操作"}, 404)
                     return _json(self, r)
+                if p == "/api/multisite/enabled":
+                    from engine.multisite import set_enabled as multisite_set_enabled, login_key
+                    site = str(body.get("site") or "").strip().lower()
+                    if not site:
+                        return _json(self, {"ok": False, "message": "缺少平台参数"}, 400)
+                    want = bool(body.get("enabled"))
+                    r = multisite_set_enabled(inst.cfg, site, want)
+                    if r.get("ok") and not want:
+                        cancelled = False
+                        try:
+                            from engine.platforms import cancel_login
+                            cancelled = bool(cancel_login(inst.data_dir, login_key(site)).get("cancelled"))
+                        except Exception:
+                            cancelled = False
+                        closed = False
+                        try:
+                            from launcher import site_current_key, hide_site_panel
+                            if site_current_key() == site:
+                                closed = bool(hide_site_panel().get("ok"))
+                        except Exception:
+                            closed = False
+                        r["cancelled_login"] = cancelled
+                        r["closed_open_site"] = closed
+                    return _json(self, r)
                 if p == "/api/multisite/show":
                     from engine.multisite import show as multisite_show
                     site = str(body.get("site") or "").strip().lower()
                     if not site:
                         return _json(self, {"ok": False, "message": "缺少平台参数"}, 400)
-                    return _json(self, multisite_show(inst.data_dir, site))
+                    return _json(self, multisite_show(inst.cfg.get(), site))
                 if p == "/api/multisite/hide":
                     from engine.multisite import hide as multisite_hide
                     return _json(self, multisite_hide())

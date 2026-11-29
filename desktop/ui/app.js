@@ -50,14 +50,26 @@
     baidu: { password: true, sms: false, qr: true },
     douyin: { password: false, sms: true, qr: true },
     bilibili: { password: true, sms: false, qr: true },
-    zhihu: { password: true, sms: true, qr: false }
+    zhihu: { password: true, sms: true, qr: false },
+    taobao: { password: true, sms: true, qr: true },
+    pinduoduo: { password: false, sms: true, qr: true },
+    xiaohongshu: { password: false, sms: true, qr: true },
+    kuaishou: { password: false, sms: true, qr: true },
+    toutiao: { password: false, sms: true, qr: true },
+    netease_music: { password: true, sms: false, qr: true }
   };
   var PLAT_META = [
     { key: 'weibo', name: '微博', short: '微', color: '#E6162D' },
     { key: 'baidu', name: '百度', short: '百', color: '#2932E1' },
     { key: 'douyin', name: '抖音', short: '抖', color: '#161823' },
     { key: 'bilibili', name: 'B站', short: 'B', color: '#FB7299' },
-    { key: 'zhihu', name: '知乎', short: '知', color: '#1772F6' }
+    { key: 'zhihu', name: '知乎', short: '知', color: '#1772F6' },
+    { key: 'taobao', name: '淘宝', short: '淘', color: '#FF5000' },
+    { key: 'pinduoduo', name: '拼多多', short: '拼', color: '#E02E24' },
+    { key: 'xiaohongshu', name: '小红书', short: '红', color: '#FF2442' },
+    { key: 'kuaishou', name: '快手', short: '快', color: '#FF6600' },
+    { key: 'toutiao', name: '今日头条', short: '头', color: '#F04142' },
+    { key: 'netease_music', name: '网易云音乐', short: '云', color: '#C20C0C' }
   ];
   function platformMeta(key) {
     return PLAT_META.filter(function (x) { return x.key === key; })[0] || { key: key, name: key, short: key.slice(0, 1), color: '#2456C4' };
@@ -78,8 +90,11 @@
       return '<div class="empty">当前版本无法创建内置登录窗口' +
         (PLAT.error ? '：' + esc(PLAT.error) : '，请确认 WebView2 运行库已安装') + '</div>';
     }
-    return PLAT_META.map(function (m) {
+    var shown = 0;
+    var html = PLAT_META.map(function (m) {
       var p = (PLAT.platforms || []).filter(function (x) { return x.key === m.key; })[0] || {};
+      if (p.enabled === false) return '';
+      shown++;
       var active = !!p.active, logged = !!p.logged_in;
       var jobRunning = !!(p.job && p.job.state === 'running');
       var jobPending = !!(p.job && (p.job.state === 'running' || p.job.state === 'need_code' || p.job.state === 'qr'));
@@ -98,6 +113,8 @@
         (active || jobPending || jobFailed ? ' · ' + esc(platformState(p)) : (p.last_login ? ' · 上次 ' + esc(fmtBj(p.last_login)) : '')) +
         '</div></div><div class="pact">' + loginBtn + outBtn + clearBtn + '</div></div>';
     }).join('');
+    if (!shown) return '<div class="empty">所有平台登录入口已关闭。可在上方「多平台中心 · 平台启用」中重新打开。</div>';
+    return html;
   }
   function loadPlatforms(silent) {
     if (!PLAT && !silent && $('platformList')) {
@@ -204,6 +221,11 @@
     platSetBusy(false);
   }
   function openPlatformLogin(key) {
+    var cur = ((PLAT && PLAT.platforms) || []).filter(function (x) { return x.key === key; })[0] || {};
+    if (cur.enabled === false) {
+      toast(platformMeta(key).name + '已在设置中关闭，请先在「多平台中心 · 平台启用」中打开');
+      return;
+    }
     var m = platformMeta(key);
     PLAT_CUR = key;
     clearPlatFields();
@@ -445,8 +467,15 @@
     tieba: { name: '贴吧', label: '打开 贴吧' },
     weibo: { name: '微博', label: '打开 微博' },
     zhihu: { name: '知乎', label: '打开 知乎' },
-    douyin: { name: '抖音', label: '打开 抖音' }
+    douyin: { name: '抖音', label: '打开 抖音' },
+    taobao: { name: '淘宝', label: '打开 淘宝' },
+    pinduoduo: { name: '拼多多', label: '打开 拼多多' },
+    xiaohongshu: { name: '小红书', label: '打开 小红书' },
+    kuaishou: { name: '快手', label: '打开 快手' },
+    toutiao: { name: '今日头条', label: '打开 今日头条' },
+    netease_music: { name: '网易云音乐', label: '打开 网易云音乐' }
   };
+  var MS = null;
   var MS_BUSY = false, MS_OPEN = false, MS_SITE = '', MS_FULL = false;
   /* 工具中心的联网工具复用同一个 WebView2 内嵌窗口，但顶栏文案和状态独立 */
   var TOOL_OPEN = false, TOOL_FULL = false, TOOL_BUSY = false;
@@ -526,9 +555,100 @@
     if (TOOL_OPEN) return toggleToolFull();
     return toggleMultiSiteFull();
   }
+  function loadMultiSite(silent) {
+    if (!MS && !silent && $('msEnableGrid')) {
+      $('msEnableGrid').innerHTML = '<div class="empty">正在读取平台启用状态…</div>';
+    }
+    return api('/api/multisite/sites').then(function (r) {
+      if (!ok(r)) {
+        if ($('msEnableGrid')) $('msEnableGrid').innerHTML = '<div class="empty">' + esc((r.data || {}).message || '读取平台启用状态失败') + '</div>';
+        return;
+      }
+      MS = r.data || {};
+      renderMsEnable();
+      applyMsVisibility();
+    }).catch(function () {
+      if ($('msEnableGrid')) $('msEnableGrid').innerHTML = '<div class="empty">读取平台启用状态失败</div>';
+    });
+  }
+  function msEnabledCount() {
+    return ((MS && MS.sites) || []).filter(function (s) { return s.enabled; }).length;
+  }
+  function msSiteEnabled(key) {
+    var s = ((MS && MS.sites) || []).filter(function (x) { return x.key === key; })[0];
+    return !s || !!s.enabled;
+  }
+  function renderMsEnable() {
+    var sites = (MS && MS.sites) || [];
+    var count = msEnabledCount();
+    if ($('msEnableCount')) $('msEnableCount').textContent = '已启用 ' + count + ' / ' + sites.length;
+    if ($('msEnableGrid')) {
+      $('msEnableGrid').innerHTML = sites.length ? sites.map(function (s) {
+        return '<div class="prow ms-enable-row' + (s.enabled ? '' : ' off') + '" data-ms-enable="' + esc(s.key) + '">' +
+          '<div class="ms-enable-badge" style="background:' + esc(s.color || '#2456C4') + '">' + esc(s.short || s.name.slice(0, 1)) + '</div>' +
+          '<div class="ms-enable-meta"><div class="pname">' + esc(s.name) + '</div>' +
+          '<div class="pstate">' + (s.enabled ? '已启用' : '已关闭') +
+          (s.login_name && s.login_name !== s.name ? ' · 登录行：' + esc(s.login_name) : '') + '</div></div>' +
+          '<div class="pact"><button class="sw' + (s.enabled ? ' on' : '') + '" data-ms-sw="' + esc(s.key) + '" ' +
+          'onclick="toggleMsEnable(\'' + s.key + '\', this)"><i></i></button></div></div>';
+      }).join('') : '<div class="empty">暂无可配置平台</div>';
+    }
+  }
+  function applyMsVisibility() {
+    var sites = (MS && MS.sites) || [];
+    if (!sites.length) return;
+    var enabled = sites.filter(function (s) { return s.enabled; });
+    var all = document.querySelectorAll('[data-ms-card]');
+    for (var i = 0; i < all.length; i++) {
+      var key = all[i].getAttribute('data-ms-card');
+      all[i].style.display = msSiteEnabled(key) ? '' : 'none';
+    }
+    var grid = document.querySelector('#page-multisite .msgrid');
+    if (grid) grid.style.display = enabled.length ? '' : 'none';
+    if ($('msEmpty')) $('msEmpty').style.display = enabled.length ? 'none' : '';
+    if ($('msSub')) {
+      $('msSub').textContent = enabled.length
+        ? enabled.map(function (s) { return s.name; }).join(' / ') + ' · 官方页面嵌入程序内容区'
+        : '所有平台已关闭 · 可在设置中逐平台重新启用';
+    }
+    if ($('msEnabledTag')) $('msEnabledTag').textContent = '已启用 ' + enabled.length + ' / ' + sites.length;
+  }
+  function toggleMsEnable(key, btn) {
+    if (!btn || btn.disabled) return;
+    var site = ((MS && MS.sites) || []).filter(function (x) { return x.key === key; })[0] || platformMeta(key);
+    var next = !btn.classList.contains('on');
+    btn.disabled = true;
+    api('/api/multisite/enabled', 'POST', { site: key, enabled: next }).then(function (r) {
+      var d = (r && r.data) || {};
+      if (!ok(r)) {
+        toast(d.message || ('切换' + site.name + '失败'));
+        btn.disabled = false;
+        return;
+      }
+      var msg = d.enabled ? ('已启用' + site.name) : ('已关闭' + site.name + (d.closed_open_site ? '，已关闭正在打开的官方页面' : ''));
+      toast(msg);
+      if (!d.enabled && MS_SITE === key) {
+        MS_SITE = ''; MS_FULL = false; setMsPanelOpen(false);
+      }
+      if (!d.enabled && PLAT_CUR === key && $('platModal') && $('platModal').className.indexOf('show') >= 0) {
+        closePlatformLogin();
+      }
+      loadMultiSite(true).then(function () { loadPlatforms(true); });
+    }).catch(function () {
+      toast('切换' + site.name + '失败');
+      btn.disabled = false;
+    });
+  }
+  window.loadMultiSite = loadMultiSite;
+  window.toggleMsEnable = toggleMsEnable;
+
   function openMultiSite(key) {
     var meta = MS_META[key];
     if (!meta || MS_BUSY) return;
+    if (!msSiteEnabled(key)) {
+      toast(meta.name + '已在设置中关闭，请先启用');
+      return;
+    }
     MS_BUSY = true; msBusy(key, true);
     api('/api/multisite/show', 'POST', { site: key }).then(function (r) {
       var d = (r && r.data) || {};
@@ -606,7 +726,8 @@
     }
     window.scrollTo(0, 0);
     if (page === 'cockpit') loadCockpit(false);
-    if (page === 'settings') { loadConfig(); loadPlatforms(); startPlatformPoll(); startSyncPoll(); }
+    if (page === 'multisite') loadMultiSite(true);
+    if (page === 'settings') { loadConfig(); loadMultiSite(); loadPlatforms(); startPlatformPoll(); startSyncPoll(); }
     else { stopPlatformPoll(); stopSyncPoll(); }
     if (page === 'tasks') loadScheduler();
     if (page === 'tools' && window.ToolsCenter) window.ToolsCenter.enter();
@@ -4104,7 +4225,7 @@
   var km = /[?&]kind=(news|brief|stock|mil)/i.exec(location.search);
   if (km) setDailyKind(km[1].toLowerCase());
   // 支持 ?page=multisite&ms=bilibili 直达某个平台官方页面（嵌入当前窗口，不新建窗口）
-  var mm = /[?&]ms=(bilibili|tieba|weibo|zhihu|douyin)/i.exec(location.search);
+  var mm = /[?&]ms=(bilibili|tieba|weibo|zhihu|douyin|taobao|pinduoduo|xiaohongshu|kuaishou|toutiao|netease_music)/i.exec(location.search);
   if (mm) {
     var msKey = mm[1].toLowerCase();
     go('multisite');

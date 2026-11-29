@@ -126,6 +126,16 @@
 - **接口**：`GET /api/stocks/overview`，支持 `?force=1`；数据源为东方财富公开指数接口，一次批量请求 14 个 secid。
 - **交易状态**：按北京时间粗略判断交易中 / 午间休市 / 盘前 / 盘后 / 已收盘 / 休市；周末统一休市，节假日不单独维护日历，以数据源报价时间为准。
 
+**2026-11-29 第十四轮（多平台扩容与逐平台启用）**
+
+- **多平台中心扩到 11 个**：新增淘宝、拼多多、小红书、快手、今日头条、网易云音乐，顺序为 B站 → 贴吧 → 微博 → 知乎 → 抖音 → 淘宝 → 拼多多 → 小红书 → 快手 → 今日头条 → 网易云音乐；原 5 个平台的顺序、样式、登录 URL、Cookie、选择器和页面脚本保持不变。
+- **设置页新增「多平台中心 · 平台启用」**：11 个平台逐项开关，关闭后多平台卡片和对应登录行一起隐藏，不退出账号、不清 Cookie；重新打开即恢复。贴吧卡片对应百度登录行，关闭贴吧时百度登录行一并隐藏。
+- **新增平台复用同一套登录框架**：淘宝账号密码 / 短信 / 扫码；拼多多、小红书、快手、今日头条短信 / 扫码；网易云音乐账号密码 / 扫码。仍由程序自己的登录面板承载，账号密码不落盘，登录态写入同一套本机状态文件。
+- **接口校验**：`POST /api/multisite/enabled` 保存开关；`/api/multisite/show` 拒绝未知或已关闭平台；`/api/platforms/login_*` 对已关闭平台返回 `code:"disabled"`；`logout` 和 `clear` 仍可用，避免用户无法清理旧状态。
+- **已知边界**：淘宝、拼多多、小红书、快手、今日头条、网易云音乐的真实登录页会改版或要求滑块/短信/扫码，应用内密码/短信失败时会提示登录未完成并保留「改用官方页面登录」兜底；不绕过平台风控，也不把游客态 Cookie 当作登录成功。
+- **本轮实测**：小红书扫码已从官方登录页取到二维码并进入等待扫码状态；B站等原平台的扫码回归正常。淘宝二维码画布受跨域保护，拼多多/快手/今日头条/网易云音乐登录页在隐藏窗口下未暴露可提取的二维码图片时，扫码接口会返回真实失败并保留官方页兜底，不生成假二维码。
+- **打包产物**：主版 `dist/日常小助手.exe` 与 Win7 兼容版 `dist/win7/日常小助手.exe` 已重新打包；两版均启动成功并返回 11 个平台、已启用 11 / 11。
+
 **2026-11-28 第十三轮（侧栏精简）**
 
 - **「总览」改名「黄金总览」**：侧栏与页面标题同步改为「黄金总览」，页面内容与数据口径不变。
@@ -324,7 +334,7 @@ v2/
 │   ├── notifier.py              SMTP 测试连接/测试发信/重试/去重/失败留痕
 │   ├── scheduler.py             自定义时点、静默、限流、事件告警、配置热重载、每日文档/汇总时点
 │   ├── daily.py                 每日内容（新闻 + 热搜 / 资讯 / 军事）采集、AI 归纳、三份文档、合并邮件与周期汇总
-│   ├── platforms.py             五平台登录/退出窗口、Cookie 登录态检测、WebView2 渲染抓正文
+│   ├── platforms.py             11 平台登录/退出窗口、Cookie 登录态检测、WebView2 渲染抓正文
 │   ├── multisite.py             多平台中心：把平台官方页面挂进主窗口内容区（共用设置页登录）
 │   ├── autostart.py             开机自启动（当前用户注册表 Run 项读写）
 │   ├── goldhist.py              国内 / 国际金价历史（今日分时与 5 年日 K）
@@ -464,7 +474,7 @@ dist\日常小助手.exe --stop              :: 让已运行的实例干净退�
 `POST /api/fetch`、`POST /api/schedule`、`POST /api/master`、`POST /api/test/{smtp,deepseek,mail}`、
 `GET /api/selfcheck`、`GET /api/report?id=`、`POST /api/{holdings,trade,backtest}`、
 `GET /api/history/runs`、`POST /api/history/analyze`（FR-16）、
-`GET /api/daily?kind=news|brief[&path=]`（每日文档状态 / 读文档）、`GET /api/daily/article?key=&url=&title=`（读某条本机正文，缺了现抓）、`GET /api/platforms/status`（五平台登录状态、可用方式和后台任务）、`POST /api/platforms/{login_password,login_sms,login_code,login_qr,login_official,cancel,logout,clear} {platform,...}`（应用内账号密码 / 短信验证码 / 提交验证码 / 扫码 / 官方页面兜底 / 取消 / 退出 / 清记录，仅本机回环地址可调）、`POST /api/daily/{run,digest,open}`、`POST /api/daily/article/open {kind,day}`（打开当天正文 HTML）、`POST /api/autostart {enabled}`、
+`GET /api/daily?kind=news|brief[&path=]`（每日文档状态 / 读文档）、`GET /api/daily/article?key=&url=&title=`（读某条本机正文，缺了现抓）、`GET /api/platforms/status`（11 平台登录状态、可用方式和后台任务）、`GET /api/multisite/sites`（11 平台卡片与逐平台启用状态）、`POST /api/multisite/enabled {site,enabled}`（保存逐平台开关）、`POST /api/platforms/{login_password,login_sms,login_code,login_qr,login_official,cancel,logout,clear} {platform,...}`（应用内账号密码 / 短信验证码 / 提交验证码 / 扫码 / 官方页面兜底 / 取消 / 退出 / 清记录，仅本机回环地址可调）、`POST /api/daily/{run,digest,open}`、`POST /api/daily/article/open {kind,day}`（打开当天正文 HTML）、`POST /api/autostart {enabled}`、
 `GET /api/multisite/sites`（五平台元数据与内嵌可用性）、`POST /api/multisite/show {site}`（把官方页面挂进主窗口内容区）、`POST /api/multisite/fullscreen {on}`（官方应用全屏 / 还原）、`POST /api/multisite/hide`（关闭官方页面）、`POST /api/window`（桌面无边框窗口控制：`info` 返回 `host: webview|edge`、`maximize`、`minimize`、`close`）、`GET /api/gold_history?symbol=domestic|xau&period=1d|1m|3m|6m|1y|5y`、`POST /api/shutdown`（本机退出）。
 
 ---

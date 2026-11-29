@@ -342,6 +342,7 @@ _SITE_OPEN = False
 _SITE_FULL = False     # 官方页面是否铺满内容区（隐藏左侧导航，顶栏保留）
 _SITE_LAST_GEOM = None # 最近一次应用的官方页面矩形，避免重复重排
 _SITE_TITLE = "日常小助手 · 官方页面"
+_SITE_KEY = ""         # 当前内嵌页对应的平台键；工具中心打开时为空
 _SITE_LOCK = threading.Lock()
 _WV_ZOOM = False       # 自管的最大化状态
 _WV_ALLOW_CLOSE = False
@@ -552,9 +553,10 @@ def _create_site_window():
     raise RuntimeError("官方页面窗口句柄未就绪")
 
 
-def show_site_panel(url: str) -> dict:
+def show_site_panel(url: str, key: str = "") -> dict:
     """把官方页面嵌进主窗口内容区；不产生任务栏窗口，不另建浏览器配置。"""
-    global _SITE_OPEN, _SITE_FULL, _SITE_WV
+    global _SITE_OPEN, _SITE_FULL, _SITE_WV, _SITE_KEY
+    _SITE_KEY = str(key or "").strip().lower()
     if _SITE_WV is None:
         with _SITE_LOCK:
             if _SITE_WV is None:
@@ -606,10 +608,11 @@ def show_site_panel(url: str) -> dict:
 
 def hide_site_panel() -> dict:
     """关闭官方页面并销毁内嵌 WebView，释放浏览器进程与内存；下次打开再按需创建。"""
-    global _SITE_OPEN, _SITE_FULL, _SITE_LAST_GEOM, _SITE_WV
+    global _SITE_OPEN, _SITE_FULL, _SITE_LAST_GEOM, _SITE_WV, _SITE_KEY
     _SITE_OPEN = False
     _SITE_FULL = False
     _SITE_LAST_GEOM = None
+    _SITE_KEY = ""
     _site_external_links_in_place(False)
     with _SITE_LOCK:
         win = _SITE_WV
@@ -628,6 +631,11 @@ def hide_site_panel() -> dict:
                     pass
                 _SITE_WV = win
     return {"ok": True, "message": "已关闭官方页面"}
+
+
+def site_current_key() -> str:
+    """当前内嵌页对应平台键；工具中心页面或未打开时返回空字符串。"""
+    return _SITE_KEY if _SITE_OPEN else ""
 
 
 def set_site_fullscreen(on: bool) -> dict:
@@ -754,10 +762,11 @@ def _wv_action(action: str) -> dict:
         return _wv_action("hide")
     if action in ("quit", "exit"):
         _wv_allow_close()
-        global _SITE_OPEN, _SITE_FULL, _SITE_LAST_GEOM
+        global _SITE_OPEN, _SITE_FULL, _SITE_LAST_GEOM, _SITE_KEY
         _SITE_OPEN = False
         _SITE_FULL = False
         _SITE_LAST_GEOM = None
+        _SITE_KEY = ""
         _site_external_links_in_place(False)
         site = _site_hwnd()
         main = _wv_hwnd()
@@ -877,9 +886,10 @@ def _wv_heal() -> bool:
 def open_webview_window(url: str, title: str, width: int = 1440, height: int = 900,
                         icon_path: str | None = None, data_dir: str | None = None):
     """在主线程创建 WebView2 无边框窗口并阻塞运行，窗口关闭后返回。"""
-    global _WV, _WV_HOST, _WV_ALLOW_CLOSE, _TRAY_HINTED, _SITE_WV, _SITE_OPEN
+    global _WV, _WV_HOST, _WV_ALLOW_CLOSE, _TRAY_HINTED, _SITE_WV, _SITE_OPEN, _SITE_KEY
     _WV_ALLOW_CLOSE = False
     _TRAY_HINTED = False
+    _SITE_KEY = ""
     import webview
     storage = os.path.join(data_dir, "webview2") if data_dir else None
     if storage:

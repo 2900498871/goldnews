@@ -69,6 +69,77 @@ PLATFORMS = {
         "login_hint": "登录完成后关闭本窗口即可保存登录状态",
         "logout_hint": "请在网页右上角头像菜单里退出登录，检测到退出后会自动关闭",
     },
+    "taobao": {
+        "name": "淘宝",
+        "login_url": "https://login.taobao.com/member/login.jhtml",
+        "logout_url": "https://www.taobao.com/",
+        "auth_cookies": ("sgcookie", "_l_g_", "uc1"),
+        "hosts": ("taobao.com", "tmall.com"),
+        "selectors": [".tb-main", ".item-title", "#detail", "main", "article"],
+        "login_hint": "登录完成后关闭本窗口即可保存登录状态",
+        "logout_hint": "请在淘宝右上角头像菜单里退出登录，检测到退出后会自动关闭",
+    },
+    "pinduoduo": {
+        "name": "拼多多",
+        "login_url": "https://mobile.yangkeduo.com/login.html",
+        "logout_url": "https://mobile.yangkeduo.com/",
+        "auth_cookies": ("PDDAccessToken", "pdd_user_id"),
+        "hosts": ("pinduoduo.com", "yangkeduo.com"),
+        "selectors": [".goods-detail", ".goods", "main", "article"],
+        "login_hint": "登录完成后关闭本窗口即可保存登录状态",
+        "logout_hint": "请在拼多多「我的 → 设置」里退出登录，检测到退出后会自动关闭",
+    },
+    "xiaohongshu": {
+        "name": "小红书",
+        "login_url": "https://www.xiaohongshu.com/login",
+        "logout_url": "https://www.xiaohongshu.com/explore",
+        "auth_cookies": ("web_session",),
+        "hosts": ("xiaohongshu.com",),
+        # 游客页也会下发 web_session 会话 Cookie；必须同时确认侧栏“登录”按钮已消失
+        "logged_js": r"""
+(function(){
+  function vis(e){if(!e) return false;var r=e.getBoundingClientRect(),c=getComputedStyle(e);return !!(r.width&&r.height)&&c.display!=='none'&&c.visibility!=='hidden'}
+  if(vis(document.querySelector('.login-container'))||vis(document.querySelector('.login-modal'))) return false;
+  var e=document.querySelector('.side-bar-component.login-btn')||document.querySelector('.login-btn.large.primary');
+  if(!e) return true;
+  var r=e.getBoundingClientRect(),c=getComputedStyle(e);
+  return !(r.width&&r.height)||c.display==='none'||c.visibility==='hidden';
+})()
+""",
+        "selectors": [".note-content", ".note-detail", "main", "article"],
+        "login_hint": "登录完成后关闭本窗口即可保存登录状态",
+        "logout_hint": "请在网页右上角头像菜单里退出登录，检测到退出后会自动关闭",
+    },
+    "kuaishou": {
+        "name": "快手",
+        "login_url": "https://passport.kuaishou.com/pc/account/login",
+        "logout_url": "https://www.kuaishou.com/",
+        "auth_cookies": ("kuaishou.web.cp.api_st", "kuaishou.web.cp.api_ph"),
+        "hosts": ("kuaishou.com", "gifshow.com"),
+        "selectors": [".video-info", ".feed", "main", "article"],
+        "login_hint": "登录完成后关闭本窗口即可保存登录状态",
+        "logout_hint": "请在网页右上角头像菜单里退出登录，检测到退出后会自动关闭",
+    },
+    "toutiao": {
+        "name": "今日头条",
+        "login_url": "https://www.toutiao.com/",
+        "logout_url": "https://www.toutiao.com/",
+        "auth_cookies": ("sessionid", "sid_tt", "sid_guard"),
+        "hosts": ("toutiao.com",),
+        "selectors": [".article-content", ".article", "main", "article"],
+        "login_hint": "登录完成后关闭本窗口即可保存登录状态",
+        "logout_hint": "请在网页右上角头像菜单里退出登录，检测到退出后会自动关闭",
+    },
+    "netease_music": {
+        "name": "网易云音乐",
+        "login_url": "https://music.163.com/",
+        "logout_url": "https://music.163.com/",
+        "auth_cookies": ("MUSIC_U",),
+        "hosts": ("music.163.com",),
+        "selectors": [".m-song", ".g-mn", "main", "article"],
+        "login_hint": "登录完成后关闭本窗口即可保存登录状态",
+        "logout_hint": "请在网页右上角头像菜单里退出登录，检测到退出后会自动关闭",
+    },
 }
 
 _STATUS_FILE = "platform_login.json"
@@ -124,6 +195,33 @@ _PREPARE_JS = {
   function v(e){var r=e.getBoundingClientRect(),c=getComputedStyle(e);return !!(r.width&&r.height)&&c.display!=='none'&&c.visibility!=='hidden'}
   var all=document.querySelectorAll('div,button,a');
   for(var i=0;i<all.length;i++){if(v(all[i])&&t(all[i])==='密码登录'){all[i].click();return 'password-tab'}}
+  return 'no';
+})()
+""",
+    "taobao": r"""
+(function(){
+  function t(e){return (e.innerText||e.textContent||'').replace(/\s+/g,' ').trim()}
+  function v(e){var r=e.getBoundingClientRect(),c=getComputedStyle(e);return !!(r.width&&r.height)&&c.display!=='none'&&c.visibility!=='hidden'}
+  var all=document.querySelectorAll('a,div,button,span');
+  for(var i=0;i<all.length;i++){if(v(all[i])&&/^(密码登录|账号登录)$/.test(t(all[i]))){all[i].click();return 'password-tab'}}
+  return 'no';
+})()
+""",
+    "netease_music": r"""
+(function(){
+  function t(e){return (e.innerText||e.textContent||'').replace(/\s+/g,' ').trim()}
+  function v(e){var r=e.getBoundingClientRect(),c=getComputedStyle(e);return !!(r.width&&r.height)&&c.display!=='none'&&c.visibility!=='hidden'}
+  var all=document.querySelectorAll('a,div,button,span');
+  for(var i=0;i<all.length;i++){if(v(all[i])&&/^(登录|立即登录|密码登录)$/.test(t(all[i]))){all[i].click();return 'open'}}
+  return 'no';
+})()
+""",
+    "toutiao": r"""
+(function(){
+  function t(e){return (e.innerText||e.textContent||'').replace(/\s+/g,' ').trim()}
+  function v(e){var r=e.getBoundingClientRect(),c=getComputedStyle(e);return !!(r.width&&r.height)&&c.display!=='none'&&c.visibility!=='hidden'}
+  var all=document.querySelectorAll('a,div,button,span');
+  for(var i=0;i<all.length;i++){if(v(all[i])&&(t(all[i])==='登录'||t(all[i])==='登录/注册')){all[i].click();return 'open'}}
   return 'no';
 })()
 """,
@@ -215,6 +313,16 @@ _PASSWORD_RULES = {
         "pass": ["input[name='password']", "input[placeholder*='密码']"],
         "submit": ["button.SignFlow-submitButton", "button"],
     },
+    "taobao": {
+        "user": ["#fm-login-id", "input[name='fm-login-id']", "input[placeholder*='账号']", "input[type='text']"],
+        "pass": ["#fm-login-password", "input[name='fm-login-password']", "input[type='password']"],
+        "submit": [".fm-button", "button[type='submit']", "button"],
+    },
+    "netease_music": {
+        "user": ["input[name='email']", "input[placeholder*='手机号']", "input[placeholder*='邮箱']"],
+        "pass": ["input[name='password']", "input[placeholder*='密码']", "input[type='password']"],
+        "submit": [".login-btn", "button[type='submit']", "button"],
+    },
 }
 
 # 应用内登录方式：密码 / 手机验证码 / 扫码；具体能力按平台实际页面提供。
@@ -224,7 +332,15 @@ LOGIN_METHODS = {
     "douyin": {"password": False, "sms": True, "qr": True},
     "bilibili": {"password": True, "sms": False, "qr": True},
     "zhihu": {"password": True, "sms": True, "qr": False},
+    "taobao": {"password": True, "sms": True, "qr": True},
+    "pinduoduo": {"password": False, "sms": True, "qr": True},
+    "xiaohongshu": {"password": False, "sms": True, "qr": True},
+    "kuaishou": {"password": False, "sms": True, "qr": True},
+    "toutiao": {"password": False, "sms": True, "qr": True},
+    "netease_music": {"password": True, "sms": False, "qr": True},
 }
+# 本轮新增平台：只在这些键上启用新的登录页准备/状态落盘，原 5 个平台路径保持不动
+_NEW_PLATFORM_KEYS = ("taobao", "pinduoduo", "xiaohongshu", "kuaishou", "toutiao", "netease_music")
 
 _SMS_RULES = {
     "weibo": {
@@ -245,6 +361,85 @@ _SMS_RULES = {
         "send": ["获取验证码"],
         "submit": ["button"],
     },
+    "taobao": {
+        "phone": ["#fm-login-id", "input[placeholder*='手机号']", "input[type='tel']"],
+        "code": ["#fm-login-checkcode", "input[placeholder*='验证码']"],
+        "send": ["获取验证码", "发送验证码"],
+        "submit": ["button"],
+    },
+    "pinduoduo": {
+        "phone": ["input[placeholder*='手机号']", "input[type='tel']"],
+        "code": ["input[placeholder*='验证码']"],
+        "send": ["获取验证码", "发送验证码"],
+        "submit": ["button"],
+    },
+    "xiaohongshu": {
+        "phone": ["input[placeholder*='手机号']", "input[type='tel']"],
+        "code": ["input[placeholder*='验证码']"],
+        "send": ["获取验证码", "发送验证码"],
+        "submit": ["button"],
+    },
+    "kuaishou": {
+        "phone": ["input[placeholder*='手机号']", "input[type='tel']"],
+        "code": ["input[placeholder*='验证码']"],
+        "send": ["获取验证码", "发送验证码"],
+        "submit": ["button"],
+    },
+    "toutiao": {
+        "phone": ["input[placeholder*='手机号']", "input[type='tel']"],
+        "code": ["input[placeholder*='验证码']"],
+        "send": ["获取验证码", "发送验证码"],
+        "submit": ["button"],
+    },
+}
+
+# 新增平台的短信登录页准备：有些登录页默认二维码，需要先切到手机号/验证码表单。
+_SMS_PREPARE_JS = {
+    "taobao": r"""
+(function(){
+  function t(e){return (e.innerText||e.textContent||'').replace(/\s+/g,' ').trim()}
+  function v(e){var r=e.getBoundingClientRect(),c=getComputedStyle(e);return !!(r.width&&r.height)&&c.display!=='none'&&c.visibility!=='hidden'}
+  var all=document.querySelectorAll('a,div,button,span');
+  for(var i=0;i<all.length;i++){if(v(all[i])&&/^(短信登录|手机验证码登录)$/.test(t(all[i]))){all[i].click();return 'sms-tab'}}
+  return 'ready';
+})()
+""",
+    "xiaohongshu": r"""
+(function(){
+  function t(e){return (e.innerText||e.textContent||'').replace(/\s+/g,' ').trim()}
+  function v(e){var r=e.getBoundingClientRect(),c=getComputedStyle(e);return !!(r.width&&r.height)&&c.display!=='none'&&c.visibility!=='hidden'}
+  var inputs=document.querySelectorAll('input');
+  for(var j=0;j<inputs.length;j++){if(v(inputs[j])&&/手机|电话/.test(inputs[j].getAttribute('placeholder')||'')) return 'ready'}
+  var all=document.querySelectorAll('a,div,button,span');
+  for(var i=0;i<all.length;i++){if(v(all[i])&&/^(手机号登录|手机登录|验证码登录)$/.test(t(all[i]))){all[i].click();return 'sms-tab'}}
+  for(var k=0;k<all.length;k++){if(v(all[k])&&(t(all[k])==='登录'||t(all[k])==='登录/注册')){all[k].click();return 'open'}}
+  return 'ready';
+})()
+""",
+    "kuaishou": r"""
+(function(){
+  function t(e){return (e.innerText||e.textContent||'').replace(/\s+/g,' ').trim()}
+  function v(e){var r=e.getBoundingClientRect(),c=getComputedStyle(e);return !!(r.width&&r.height)&&c.display!=='none'&&c.visibility!=='hidden'}
+  var inputs=document.querySelectorAll('input');
+  for(var j=0;j<inputs.length;j++){if(v(inputs[j])&&/手机|电话/.test(inputs[j].getAttribute('placeholder')||'')) return 'ready'}
+  var all=document.querySelectorAll('a,div,button,span');
+  for(var i=0;i<all.length;i++){if(v(all[i])&&/^(手机号登录|手机登录|验证码登录)$/.test(t(all[i]))){all[i].click();return 'sms-tab'}}
+  for(var k=0;k<all.length;k++){if(v(all[k])&&(t(all[k])==='登录'||t(all[k])==='登录/注册')){all[k].click();return 'open'}}
+  return 'ready';
+})()
+""",
+    "toutiao": r"""
+(function(){
+  function t(e){return (e.innerText||e.textContent||'').replace(/\s+/g,' ').trim()}
+  function v(e){var r=e.getBoundingClientRect(),c=getComputedStyle(e);return !!(r.width&&r.height)&&c.display!=='none'&&c.visibility!=='hidden'}
+  var inputs=document.querySelectorAll('input');
+  for(var j=0;j<inputs.length;j++){if(v(inputs[j])&&/手机|电话/.test(inputs[j].getAttribute('placeholder')||'')) return 'ready'}
+  var all=document.querySelectorAll('a,div,button,span');
+  for(var i=0;i<all.length;i++){if(v(all[i])&&/^(手机号登录|手机登录|验证码登录)$/.test(t(all[i]))){all[i].click();return 'sms-tab'}}
+  for(var k=0;k<all.length;k++){if(v(all[k])&&(t(all[k])==='登录'||t(all[k])==='登录/注册')){all[k].click();return 'open'}}
+  return 'ready';
+})()
+""",
 }
 
 _PHONE_JS = r"""
@@ -478,7 +673,7 @@ def _save(data_dir: str, d: dict) -> None:
         pass
 
 
-def _platform_row(data_dir: str, key: str) -> dict:
+def _platform_row(data_dir: str, key: str, enabled: bool = True) -> dict:
     conf = PLATFORMS[key]
     saved = (_load(data_dir).get("platforms") or {}).get(key) or {}
     active = _WINDOWS.get(key)
@@ -496,6 +691,7 @@ def _platform_row(data_dir: str, key: str) -> dict:
         "last_check": saved.get("last_check") or "",
         "active": bool(active),
         "mode": (active or {}).get("mode") or "",
+        "enabled": bool(enabled),
         "methods": LOGIN_METHODS.get(key, {}),
         "job": public_job,
     }
@@ -512,11 +708,16 @@ def _webview_ready() -> bool:
         return False
 
 
-def status(data_dir: str) -> dict:
+def status(data_dir: str, cfg=None) -> dict:
+    try:
+        from .multisite import login_enabled_map
+        enabled = login_enabled_map(cfg)
+    except Exception:
+        enabled = {k: True for k in PLATFORMS}
     return {
         "ok": True,
         "supported": _webview_ready(),
-        "platforms": [_platform_row(data_dir, k) for k in PLATFORMS],
+        "platforms": [_platform_row(data_dir, k, enabled.get(k, True)) for k in PLATFORMS],
         "error": _LAST_ERROR,
     }
 
@@ -536,6 +737,19 @@ def _cookie_names(cookies) -> list:
 def _logged(cookies, key: str) -> bool:
     auth = set(PLATFORMS[key]["auth_cookies"])
     return bool(auth.intersection(_cookie_names(cookies)))
+
+
+def _logged_window(window, key: str) -> bool:
+    """Cookie 命中后，新增平台可再用页面标记排除游客态。"""
+    if not _logged(window.get_cookies(), key):
+        return False
+    js = PLATFORMS[key].get("logged_js")
+    if not js:
+        return True
+    try:
+        return bool(window.evaluate_js(js))
+    except Exception:
+        return True
 
 
 def _set_state(data_dir: str, key: str, logged: bool, names: list, mode: str) -> None:
@@ -558,7 +772,7 @@ def _apply_cookies(data_dir: str, platform: str, window, mode: str) -> tuple[boo
     """读一次窗口 Cookie 并写入本机状态；返回 (现在是否已登录, 之前是否已登录)。"""
     cookies = window.get_cookies()
     names = _cookie_names(cookies)
-    logged = _logged(cookies, platform)
+    logged = _logged_window(window, platform)
     was = bool((_load(data_dir).get("platforms") or {}).get(platform, {}).get("logged_in"))
     _set_state(data_dir, platform, logged, names, mode)
     return logged, was
@@ -684,7 +898,9 @@ def _password_worker(platform: str, data_dir: str, window, username: str, passwo
         time.sleep(2.2)
         # 已经有该平台登录 Cookie 时不再提交账号密码：否则旧会话会让任何假密码都显示“登录成功”。
         try:
-            if _logged(window.get_cookies(), platform):
+            if _logged_now(window, platform):
+                if platform in _NEW_PLATFORM_KEYS:
+                    _apply_cookies(data_dir, platform, window, "login")
                 _set_job(platform, "ok", "当前已是登录状态，无需再次登录")
                 return
         except Exception:
@@ -763,7 +979,7 @@ def _prepare_hidden_login(window, platform: str, settle: float = 2.3) -> str:
 
 def _logged_now(window, platform: str) -> bool:
     try:
-        return _logged(window.get_cookies(), platform)
+        return _logged_window(window, platform)
     except Exception:
         return False
 
@@ -776,6 +992,8 @@ def _sms_worker(platform: str, data_dir: str, window, phone: str) -> None:
             _set_job(platform, "fail", reason, kind="sms")
             return
         if _logged_now(window, platform):
+            if platform in _NEW_PLATFORM_KEYS:
+                _apply_cookies(data_dir, platform, window, "login")
             _set_job(platform, "ok", "当前已是登录状态，无需再次登录")
             return
         if platform == "douyin":
@@ -786,6 +1004,16 @@ def _sms_worker(platform: str, data_dir: str, window, phone: str) -> None:
                 except Exception:
                     pass
                 time.sleep(1.4)
+        elif platform in _SMS_PREPARE_JS:
+            # 新增平台的登录页默认可能是二维码，先切到手机号/验证码表单
+            for _ in range(10):
+                try:
+                    res = window.evaluate_js(_SMS_PREPARE_JS[platform])
+                except Exception:
+                    res = None
+                time.sleep(1.3)
+                if res == "ready":
+                    break
         payload = {
             "phone": _SMS_RULES[platform]["phone"],
             "send": _SMS_RULES[platform]["send"],
@@ -919,6 +1147,8 @@ def _qr_worker(platform: str, data_dir: str, window) -> None:
             _set_job(platform, "fail", reason, kind="qr")
             return
         if _logged_now(window, platform):
+            if platform in _NEW_PLATFORM_KEYS:
+                _apply_cookies(data_dir, platform, window, "login")
             _set_job(platform, "ok", "当前已是登录状态，无需再次登录")
             return
         if platform == "douyin":
@@ -933,6 +1163,19 @@ def _qr_worker(platform: str, data_dir: str, window) -> None:
             except Exception:
                 pass
             time.sleep(3.0)
+        elif platform in _QR_PREPARE_JS:
+            # 今日头条/网易云音乐等首页弹层：先打开登录弹层，再切扫码页
+            for _ in range(6):
+                try:
+                    window.evaluate_js(_QR_PREPARE_JS[platform])
+                except Exception:
+                    pass
+                time.sleep(1.4)
+            try:
+                window.evaluate_js(_QR_TAB_JS)
+            except Exception:
+                pass
+            time.sleep(2.6)
         qr = None
         for _ in range(15):
             try:
@@ -1016,7 +1259,7 @@ def cancel_login(data_dir: str, platform: str) -> dict:
             window.destroy()
         except Exception:
             pass
-    return {"ok": True, "message": "已取消本次登录"}
+    return {"ok": True, "cancelled": bool(window is not None), "message": "已取消本次登录"}
 
 
 def start_password_login(data_dir: str, platform: str, username: str, password: str) -> dict:

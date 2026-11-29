@@ -167,6 +167,13 @@ def _build_default_config() -> dict:
                     "backup_keep": 10, "vacuum_min_mb": 50, "vacuum_days": 7},
         # 局域网多端：同一邮箱共用一套邮件账本，同封邮件只发一次；设备名默认取主机名
         "sync": {"auto_sync": False, "mail_dedupe": True, "device_name": ""},
+        # 多平台中心：逐平台启用开关；关闭只隐藏入口，不清登录 Cookie
+        "multisite": {"enabled": {
+            "bilibili": True, "tieba": True, "weibo": True, "zhihu": True,
+            "douyin": True, "taobao": True, "pinduoduo": True,
+            "xiaohongshu": True, "kuaishou": True, "toutiao": True,
+            "netease_music": True,
+        }},
         # 首次配置向导是否已完成（完成后不再自动弹出）
         "setup": {"done": False},
     }
@@ -402,6 +409,21 @@ class ConfigStore:
                 if key not in sec:
                     sec[key] = val
                     changed = True
+        # 多平台开关：老配置没有这段时补全，已有段只补缺失平台，默认启用
+        ms = self.cfg.get("multisite")
+        if not isinstance(ms, dict):
+            ms = {}
+            self.cfg["multisite"] = ms
+            changed = True
+        enabled = ms.get("enabled")
+        if not isinstance(enabled, dict):
+            enabled = {}
+            ms["enabled"] = enabled
+            changed = True
+        for key, val in (base.get("multisite", {}).get("enabled") or {}).items():
+            if key not in enabled:
+                enabled[key] = val
+                changed = True
         # 上金所 Au99.99：旧默认是「需自备接口」的空壳，现在改用新浪行情接口并默认启用
         for s in (self.cfg.get("price_sources") or []):
             if not isinstance(s, dict) or s.get("id") != "sge_au9999":

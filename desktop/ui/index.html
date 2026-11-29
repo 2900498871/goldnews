@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>日常小助手</title>
-<link rel="stylesheet" href="/ui/style.css?v=20261128cockpit10">
+<link rel="stylesheet" href="/ui/style.css?v=20261129ms1">
 <link rel="stylesheet" href="/ui/tools.css?v=20261129tools2">
 <link rel="stylesheet" href="/ui/theme.css?v=20261129theme4">
 <script>
@@ -367,36 +367,67 @@
 
       <!-- 5.6 多平台中心 -->
       <section class="page" id="page-multisite">
-        <div class="phead"><div><h2>多平台中心</h2><p>B站 / 贴吧 / 微博 / 知乎 / 抖音 · 官方页面嵌入程序内容区</p></div>
-          <div class="acts"><span class="tag blue">内嵌官方页面</span></div></div>
+        <div class="phead"><div><h2>多平台中心</h2><p id="msSub">B站 / 贴吧 / 微博 / 知乎 / 抖音 · 官方页面嵌入程序内容区</p></div>
+          <div class="acts"><span class="tag blue">内嵌官方页面</span><span class="tag line" id="msEnabledTag">11 个平台</span></div></div>
         <div class="compliance">点击下方平台卡片，平台官方首页会加载到当前窗口的内容区，左侧导航和顶栏保留；不新开窗口、不跳系统浏览器。登录、扫码、搜索、视频和帖子都在官方页面里操作，登录态直接复用「设置 → 平台登录」。</div>
         <div class="msgrid">
-          <div class="mscard" style="--c:#FB7299">
+          <div class="mscard" data-ms-card="bilibili" style="--c:#FB7299">
             <div class="mshead"><div class="mslogo">B</div><div class="msmeta"><h3>B站</h3><small>bilibili.com</small></div></div>
             <p>官方首页、热门、搜索和视频；登录态复用设置页的 B站 登录。</p>
             <div class="msfoot"><span class="tag line">官方页面</span><button class="btn sm pri" data-ms-btn="bilibili" onclick="openMultiSite('bilibili')">打开 B站</button></div>
           </div>
-          <div class="mscard" style="--c:#3385FF">
+          <div class="mscard" data-ms-card="tieba" style="--c:#3385FF">
             <div class="mshead"><div class="mslogo">贴</div><div class="msmeta"><h3>贴吧</h3><small>tieba.baidu.com</small></div></div>
             <p>官方首页、进吧、帖子和搜索；共用设置页的百度登录。</p>
             <div class="msfoot"><span class="tag line">官方页面</span><button class="btn sm pri" data-ms-btn="tieba" onclick="openMultiSite('tieba')">打开 贴吧</button></div>
           </div>
-          <div class="mscard" style="--c:#E6162D">
+          <div class="mscard" data-ms-card="weibo" style="--c:#E6162D">
             <div class="mshead"><div class="mslogo">微</div><div class="msmeta"><h3>微博</h3><small>weibo.com</small></div></div>
             <p>官方首页、热搜、搜索和发博；登录态复用设置页的微博登录。</p>
             <div class="msfoot"><span class="tag line">官方页面</span><button class="btn sm pri" data-ms-btn="weibo" onclick="openMultiSite('weibo')">打开 微博</button></div>
           </div>
-          <div class="mscard" style="--c:#1772F6">
+          <div class="mscard" data-ms-card="zhihu" style="--c:#1772F6">
             <div class="mshead"><div class="mslogo">知</div><div class="msmeta"><h3>知乎</h3><small>zhihu.com</small></div></div>
             <p>官方首页、热榜、问题和回答；登录态复用设置页的知乎登录。</p>
             <div class="msfoot"><span class="tag line">官方页面</span><button class="btn sm pri" data-ms-btn="zhihu" onclick="openMultiSite('zhihu')">打开 知乎</button></div>
           </div>
-          <div class="mscard" style="--c:#161823">
+          <div class="mscard" data-ms-card="douyin" style="--c:#161823">
             <div class="mshead"><div class="mslogo">抖</div><div class="msmeta"><h3>抖音</h3><small>douyin.com</small></div></div>
             <p>官方首页、推荐、搜索和视频；登录态复用设置页的抖音登录。</p>
             <div class="msfoot"><span class="tag line">官方页面</span><button class="btn sm pri" data-ms-btn="douyin" onclick="openMultiSite('douyin')">打开 抖音</button></div>
           </div>
+          <div class="mscard" data-ms-card="taobao" style="--c:#FF5000">
+            <div class="mshead"><div class="mslogo">淘</div><div class="msmeta"><h3>淘宝</h3><small>taobao.com</small></div></div>
+            <p>官方首页、搜索、商品详情与购物车；登录和支付在官方页完成。</p>
+            <div class="msfoot"><span class="tag line">官方页面</span><button class="btn sm pri" data-ms-btn="taobao" onclick="openMultiSite('taobao')">打开 淘宝</button></div>
+          </div>
+          <div class="mscard" data-ms-card="pinduoduo" style="--c:#E02E24">
+            <div class="mshead"><div class="mslogo">拼</div><div class="msmeta"><h3>拼多多</h3><small>pinduoduo.com</small></div></div>
+            <p>官方首页、搜索和商品详情；可能需要扫码登录或使用 App。</p>
+            <div class="msfoot"><span class="tag line">官方页面</span><button class="btn sm pri" data-ms-btn="pinduoduo" onclick="openMultiSite('pinduoduo')">打开 拼多多</button></div>
+          </div>
+          <div class="mscard" data-ms-card="xiaohongshu" style="--c:#FF2442">
+            <div class="mshead"><div class="mslogo">红</div><div class="msmeta"><h3>小红书</h3><small>xiaohongshu.com</small></div></div>
+            <p>官方发现页、搜索和笔记；未登录时部分内容受限。</p>
+            <div class="msfoot"><span class="tag line">官方页面</span><button class="btn sm pri" data-ms-btn="xiaohongshu" onclick="openMultiSite('xiaohongshu')">打开 小红书</button></div>
+          </div>
+          <div class="mscard" data-ms-card="kuaishou" style="--c:#FF6600">
+            <div class="mshead"><div class="mslogo">快</div><div class="msmeta"><h3>快手</h3><small>kuaishou.com</small></div></div>
+            <p>官方首页、推荐、搜索和视频；登录多为扫码。</p>
+            <div class="msfoot"><span class="tag line">官方页面</span><button class="btn sm pri" data-ms-btn="kuaishou" onclick="openMultiSite('kuaishou')">打开 快手</button></div>
+          </div>
+          <div class="mscard" data-ms-card="toutiao" style="--c:#F04142">
+            <div class="mshead"><div class="mslogo">头</div><div class="msmeta"><h3>今日头条</h3><small>toutiao.com</small></div></div>
+            <p>官方首页、频道、搜索和文章/视频。</p>
+            <div class="msfoot"><span class="tag line">官方页面</span><button class="btn sm pri" data-ms-btn="toutiao" onclick="openMultiSite('toutiao')">打开 今日头条</button></div>
+          </div>
+          <div class="mscard" data-ms-card="netease_music" style="--c:#C20C0C">
+            <div class="mshead"><div class="mslogo">云</div><div class="msmeta"><h3>网易云音乐</h3><small>music.163.com</small></div></div>
+            <p>官方首页、搜索、歌单和播放；部分歌曲受版权限制。</p>
+            <div class="msfoot"><span class="tag line">官方页面</span><button class="btn sm pri" data-ms-btn="netease_music" onclick="openMultiSite('netease_music')">打开 网易云音乐</button></div>
+          </div>
         </div>
+        <div id="msEmpty" class="empty" style="display:none">还没有启用平台。去「设置 → 多平台中心 · 平台启用」打开需要的平台。</div>
         <div class="card mt"><div class="ch"><h3>官方页面与登录</h3><span class="sub">内嵌窗口 · 复用设置页登录</span></div>
           <div class="note">打开后，官方页面会覆盖当前内容区；点顶栏右侧「关闭官方页面」即可回到平台卡片。官方站点不接受被主界面 iframe 嵌入，所以这里用同一个 WebView2 用户目录的独立窗口挂进主窗口，既保留官方页面完整交互，又不产生新的任务栏窗口。</div>
           <div class="hint mt">登录态直接复用设置页保存的 Cookie；贴吧复用百度登录。若设置页未登录，官方页面会显示它自己的登录入口，不会在这里另建一套登录状态。</div>
@@ -656,9 +687,17 @@
           <div class="hint mt">汇总周期可多选：每周 = 上一个自然周（周一至周日），周一到期；每月 = 上一个自然月；电脑当时关机，下次开机到点会自动补做。汇总时间建议晚于生成时间，这样当天文档也会计入汇总。发送邮件需先在上方启用 SMTP。</div>
         </div>
 
-        <div class="card mt"><div class="ch"><h3>平台登录</h3><span class="sub">登录后才能读取微博 / 百度 / 抖音 / B站 / 知乎热搜正文</span></div>
+        <div class="card mt" id="msEnableCard">
+          <div class="ch"><h3>多平台中心 · 平台启用</h3>
+            <span class="sub">关闭只隐藏平台卡片和登录入口，不退出账号、不删除 Cookie</span>
+            <span class="tag line" id="msEnableCount">已启用 — / 11</span></div>
+          <div id="msEnableGrid" class="ms-enable-grid"><div class="empty">正在读取平台启用状态…</div></div>
+          <div class="hint mt">平台登录行与多平台卡片共用此开关；关闭不会清理本机登录状态，重新启用后原 Cookie 仍可用。淘宝、拼多多等平台的登录和支付在官方页面内完成，程序不代点确认。</div>
+        </div>
+
+        <div class="card mt"><div class="ch"><h3>平台登录</h3><span class="sub">11 个平台共用一套登录入口；密码 / 短信 / 扫码按平台实际能力显示</span></div>
           <div id="platformList" class="plist"><div class="empty">正在读取登录状态…</div></div>
-          <div class="hint mt">登录面板是程序自己的界面，支持账号密码、手机验证码和扫码；账号密码只用于本次登录，不保存到配置或状态文件。平台若要求额外验证，会提示登录未完成；退出账号仍打开平台官方退出页并清除本机状态。</div>
+          <div class="hint mt">登录面板是程序自己的界面，支持账号密码、手机验证码和扫码；账号密码只用于本次登录，不保存到配置或状态文件。平台若要求额外验证，会提示登录未完成；退出账号仍打开平台官方退出页并清除本机状态。贴吧复用百度登录；新增平台与原 5 个平台使用同一套登录入口。</div>
         </div>
 
         <div class="card mt"><div class="ch"><h3>存储与清理</h3><span class="sub">日志自动轮转；正文缓存按天清理，Markdown 文档永久保留</span></div>
@@ -896,7 +935,7 @@
 </div></div>
 
 <script>window.__GD_TOKEN__ = "__GD_TOKEN__";</script>
-<script src="/ui/app.js?v=20261128cockpit5"></script>
+<script src="/ui/app.js?v=20261129ms1"></script>
 <script src="/ui/tools.js?v=20261129tools2"></script>
 <script src="/ui/theme.js?v=20261129theme1"></script>
 </body>
