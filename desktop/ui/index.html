@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>日常小助手</title>
-<link rel="stylesheet" href="/ui/style.css?v=20261129ms4">
+<link rel="stylesheet" href="/ui/style.css?v=20261129ms5">
 <link rel="stylesheet" href="/ui/tools.css?v=20261129tools2">
 <link rel="stylesheet" href="/ui/theme.css?v=20261129theme4">
 <script>
@@ -721,8 +721,8 @@
           </div>
           <div class="sync-table-wrap">
             <table class="sync-table">
-              <thead><tr><th>设备</th><th>IP 地址</th><th>邮箱</th><th>自动同步</th><th>邮件防重</th></tr></thead>
-              <tbody id="syncList"><tr><td colspan="5" class="empty">正在读取同步状态…</td></tr></tbody>
+              <thead><tr><th>设备</th><th>IP 地址</th><th>邮箱</th><th>自动同步</th><th>邮件防重</th><th class="ctr">平台登录</th></tr></thead>
+              <tbody id="syncList"><tr><td colspan="6" class="empty">正在读取同步状态…</td></tr></tbody>
             </table>
           </div>
           <div class="hint mt" id="syncTip">自动同步关闭时，本机不参与局域网账本；邮件防重仅在「自动同步开 + 本机 SMTP 已配置」时生效。对方的开关需要在对方电脑上修改。</div>
@@ -764,6 +764,23 @@
     <div class="btnrow"><button class="btn pri" onclick="pairSyncDevice()">开始配对</button>
       <button class="btn" onclick="discoverSync()">搜索局域网设备</button>
       <button class="btn" onclick="closeSyncAdd()">关闭</button></div>
+  </div>
+</div>
+
+<div class="modal-mask" id="platformSyncModal">
+  <div class="modal">
+    <h3>同步平台登录</h3>
+    <div class="hint">把本机已登录平台的 Cookie 加密发送到 <b id="platformSyncPeer">对方设备</b>，对方无需再扫码或输密码。只勾选本次要同步的平台；对方同平台原有登录会被覆盖。</div>
+    <div class="sync-platform-tools">
+      <button class="btn sm" onclick="selectAllPlatformSync()">全选已登录平台</button>
+      <button class="btn sm" onclick="clearAllPlatformSync()">取消全选</button>
+      <span class="hint" id="platformSyncCount">已选 0 个</span>
+    </div>
+    <div id="platformSyncList" class="sync-platform-list"><div class="hint">正在读取平台登录状态…</div></div>
+    <div class="hint" id="platformSyncMsg"></div>
+    <div class="risk">Cookie 属于账号会话凭证。只向已配对且在线的设备同步；传输包用配对密钥加密，但仍请确认对方电脑可信。</div>
+    <div class="btnrow"><button class="btn" onclick="closePlatformSync()">取消</button>
+      <button class="btn pri" id="platformSyncBtn" onclick="runPlatformSync()">开始同步</button></div>
   </div>
 </div>
 
@@ -929,7 +946,7 @@
 </div></div>
 
 <script>window.__GD_TOKEN__ = "__GD_TOKEN__";</script>
-<script src="/ui/app.js?v=20261129ms4"></script>
+<script src="/ui/app.js?v=20261129ms5"></script>
 <script src="/ui/tools.js?v=20261129tools2"></script>
 <script src="/ui/theme.js?v=20261129theme1"></script>
 </body>

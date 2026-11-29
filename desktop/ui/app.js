@@ -4039,8 +4039,12 @@
         (self ? ' onclick="toggleSyncSelf(\'auto_sync\',this)"' : '') + '><i></i></button></td>' +
         '<td class="ctr"><button class="sw' + (mailOn ? ' on' : '') + '"' + mailDis + mailTitle +
         (self ? ' onclick="toggleSyncSelf(\'mail_dedupe\',this)"' : '') + '><i></i></button></td>' +
+        '<td class="ctr">' + (self ? '<span class="hint">—</span>' :
+          (r.online ? '<button class="btn sm" data-peer="' + esc(r.id) + '" data-name="' +
+            esc(r.name || '未命名设备') + '" onclick="openPlatformSync(this)">同步平台</button>' :
+            '<span class="hint" title="对方离线，无法同步">离线</span>')) + '</td>' +
         '</tr>';
-    }).join('') || '<tr><td colspan="5" class="empty">还没有设备，点「添加设备」开始</td></tr>';
+    }).join('') || '<tr><td colspan="6" class="empty">还没有设备，点「添加设备」开始</td></tr>';
     var tip = '自动同步关闭时，本机不参与局域网账本；邮件防重仅在「自动同步开 + 本机 SMTP 已配置」时生效。对方的开关需要在对方电脑上修改。';
     if (!st.smtp_configured) tip = '还没有配置 SMTP 发件邮箱：自动同步可以开，但邮件防重不会生效。请先在上方「邮箱配置」里填写发件邮箱与授权码。';
     if (st.last_error) tip += ' 最近错误：' + st.last_error;
@@ -4107,6 +4111,89 @@
     }).catch(function (e) { toast('全量同步失败：' + e); });
   }
   window.syncFull = syncFull;
+  var platformSyncPeer = null;
+  function openPlatformSync(el) {
+    if (!el) return;
+    platformSyncPeer = { id: el.getAttribute('data-peer') || '', name: el.getAttribute('data-name') || '对方设备' };
+    $('platformSyncPeer').textContent = platformSyncPeer.name;
+    $('platformSyncMsg').textContent = '';
+    $('platformSyncList').innerHTML = '<div class="hint">正在读取本机平台登录状态…</div>';
+    $('platformSyncModal').className = 'modal-mask show';
+    api('/api/platforms/status').then(function (r) {
+      var d = r.data || {};
+      if (!ok(r)) { $('platformSyncList').innerHTML = '<div class="hint">读取失败：' + esc(d.message || '未知错误') + '</div>'; return; }
+      var list = (d.platforms || []).filter(function (p) { return !!p.logged_in; });
+      if (!list.length) {
+        $('platformSyncList').innerHTML = '<div class="hint">本机还没有已登录的平台。请先在「平台登录」里登录，再回来同步。</div>';
+        updatePlatformSyncCount(); return;
+      }
+      $('platformSyncList').innerHTML = list.map(function (p) {
+        return '<label><input type="checkbox" data-key="' + esc(p.key) + '" onchange="updatePlatformSyncCount()">' +
+          '<b>' + esc(p.name || p.key) + '</b><span>已登录</span></label>';
+      }).join('');
+      updatePlatformSyncCount();
+    }).catch(function (e) {
+      $('platformSyncList').innerHTML = '<div class="hint">读取失败：' + esc(e) + '</div>';
+    });
+  }
+  window.openPlatformSync = openPlatformSync;
+  function closePlatformSync() { $('platformSyncModal').className = 'modal-mask'; platformSyncPeer = null; }
+  window.closePlatformSync = closePlatformSync;
+  function platformSyncChecks() {
+    return Array.prototype.slice.call($('platformSyncList').querySelectorAll('input[type=checkbox]'));
+  }
+  function updatePlatformSyncCount() {
+    var n = platformSyncChecks().filter(function (x) { return x.checked; }).length;
+    var btn = $('platformSyncBtn');
+    if ($('platformSyncCount')) $('platformSyncCount').textContent = '已选 ' + n + ' 个';
+    if (btn) { btn.disabled = (n === 0); btn.textContent = '开始同步'; }
+  }
+  window.updatePlatformSyncCount = updatePlatformSyncCount;
+  function selectAllPlatformSync() {
+    platformSyncChecks().forEach(function (x) { x.checked = true; });
+    updatePlatformSyncCount();
+  }
+  window.selectAllPlatformSync = selectAllPlatformSync;
+  function clearAllPlatformSync() {
+    platformSyncChecks().forEach(function (x) { x.checked = false; });
+    updatePlatformSyncCount();
+  }
+  window.clearAllPlatformSync = clearAllPlatformSync;
+  function runPlatformSync() {
+    if (!platformSyncPeer) { toast('请先选择要同步到的设备'); return; }
+    var keys = platformSyncChecks().filter(function (x) { return x.checked; })
+      .map(function (x) { return x.getAttribute('data-key'); }).filter(Boolean);
+    if (!keys.length) { toast('请至少勾选一个平台'); return; }
+    if (!confirm('将把本机 ' + keys.length + ' 个平台的登录 Cookie 加密发送到「' + platformSyncPeer.name +
+      '」，对方同平台原有登录会被覆盖。只应同步给你信任的电脑。是否继续？')) return;
+    var btn = $('platformSyncBtn');
+    btn.disabled = true; btn.textContent = '同步中…';
+    $('platformSyncMsg').textContent = '正在读取本机 Cookie 并发送，请稍候…';
+    api('/api/sync/platforms', 'POST', { peer_id: platformSyncPeer.id, platforms: keys }).then(function (r) {
+      var d = r.data || {};
+      btn.disabled = false; btn.textContent = '开始同步';
+      if (!ok(r)) {
+        var parts = [d.message || '同步失败'];
+        (d.skipped || []).forEach(function (x) { parts.push((x.name || x.platform || '') + '：' + (x.reason || '跳过')); });
+        $('platformSyncMsg').textContent = parts.join('；');
+        toast('平台同步失败：' + (d.message || '未知错误'));
+        return;
+      }
+      var bad = (d.results || []).filter(function (x) { return !x.ok; });
+      var skipped = d.skipped || [];
+      var text = d.message || '平台登录态已同步';
+      if (bad.length) text += '；失败：' + bad.map(function (x) { return (x.name || x.key) + ' ' + (x.message || ''); }).join('、');
+      if (skipped.length) text += '；跳过：' + skipped.map(function (x) { return (x.name || x.platform) + ' ' + (x.reason || ''); }).join('、');
+      $('platformSyncMsg').textContent = text;
+      toast('已同步到「' + (d.peer || platformSyncPeer.name) + '」：' + (d.message || '完成'));
+      if (!bad.length) setTimeout(closePlatformSync, 1200);
+    }).catch(function (e) {
+      btn.disabled = false; btn.textContent = '开始同步';
+      $('platformSyncMsg').textContent = '同步失败：' + e;
+      toast('平台同步失败：' + e);
+    });
+  }
+  window.runPlatformSync = runPlatformSync;
   function renderSyncDiscovered(list) {
     var box = $('syncDiscoverList');
     if (!box) return;

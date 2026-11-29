@@ -4,6 +4,17 @@
 > v1 覆盖里程碑 **M1–M3 + 部分 M4**：核心链路全部跑通，7 屏界面（含 FR-16 时段新闻研判）。
 > **本版只保留 Windows 桌面端**：手机端（Android APK）与 mobile 预览实例已移除，唯一可执行产物是 `dist/日常小助手.exe`。
 
+**2026-11-29 第二十七轮（局域网「同步平台」：一键把已登录平台 Cookie 推到配对设备）**
+
+- **入口**：设置页「局域网同步与邮件防重」的设备表新增第 6 列「平台登录」。已配对且在线的对方设备显示「同步平台」按钮；本机该列显示 `—`，离线设备显示「离线」，避免点了没有响应。
+- **勾选弹窗**：点按钮后打开「同步平台登录」，只列出本机当前 `logged_in=true` 的平台；默认全部不勾选，支持「全选已登录平台 / 取消全选」，按本次手动勾选发送。确定时二次确认，提示会覆盖对方同平台原有登录。
+- **真正免登录**：不再只同步开关或 `platform_login.json` 名称。发送端从 WebView2 `CookieManager.GetCookiesAsync` 读取所选平台域名的 Cookie（name/value/domain/path/expires/secure/httpOnly/sameSite），接收端先清空该平台旧 Cookie，再用 `CreateCookie + AddOrUpdateCookie` 写回；仅写状态不会让网页真正登录，本轮已补齐 Cookie 值链路。
+- **传输加密**：Cookie 包不落明文盘、不写日志。用配对密钥派生 HMAC-SHA256 流密钥加密，Nonce 随机 16 字节，附 HMAC 校验；信封经 P2P 请求本身的 HMAC 签名再包一层。接收端校验失败返回「同步包校验失败」，不会导入半包。单包上限 6MB，P2P 请求体上限 8MB。
+- **范围与失败处理**：只向指定 `peer_id` 的已配对在线设备推送，不能推给自己；本机未登录的平台、导出不到 Cookie 的平台会列入 `skipped` 并显示原因；接收端逐平台回报成功数与失败数，部分失败仍保留成功平台。
+- **接口**：P2P 新增 `POST /p2p/v1/platform/import`（需签名，包体 `{package: 加密信封}`）；本机 API 新增 `POST /api/sync/platforms`（`{peer_id, platforms:[...]}`）；WebView2 Cookie 导出/导入在 `launcher.py` 的 `export_platform_cookies()` / `import_platform_cookies()`，加密在 `engine/sync.py` 的 `seal_platform_payload()` / `open_platform_payload()`。
+- **验证**：实机单实例先测 Cookie 往返——在临时 WebView2 profile 的百度域写入测试 Cookie，导出 10 个、清理 424 个域名 Cookie、再导入 10 个，导出名集合与测试值完全一致；双实例（8791/8792）完成配对后从 8791 推百度，返回「已同步 1 个平台 / 已导入 10 个 Cookie」，8792 的百度状态变为 `logged_in=true`。前端版本 `20261129ms5`，`py_compile` 与 `node --check app.js` 通过；未选择平台时按钮保持禁用，弹窗实测「全选已登录平台」与勾选计数正常。
+- **打包产物**：主版 `dist\日常小助手.exe` 16,815,458 bytes（14:08:36，SHA256 `113479E6…E3A7309`）；Win7 版 `dist\win7\日常小助手.exe` 16,815,460 bytes（14:09:47，SHA256 `F9F127A6…6945DE2`）。主版重启后 `/api/health` 正常、页面为 `style.css?v=20261129ms5`、含 `platformSyncModal`，`/api/sync/platforms` 空参返回「请选择要同步到的设备」；Win7 版 8798 启动健康检查正常、页面同为 `ms5`，验证后已退出。
+
 **2026-11-29 第二十六轮（外观设置：六主题 + DeepSeek 娘壁纸 + 自定义图片）**
 
 - **入口**：设置页「本端定时推送总开关」之后新增「外观」卡，六张 16:9 预览卡按 3×2 排列（窄屏 2 列），选中即生效并自动保存，无需再点保存、无需重启。

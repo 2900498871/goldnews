@@ -606,6 +606,226 @@ def show_site_panel(url: str, key: str = "") -> dict:
     return {"ok": True, "message": "已在程序内打开官方页面"}
 
 
+def _platform_cookie_hosts(conf: dict) -> list:
+    """展开平台 Cookie 可能出现的域名（主域、passport/login/www/m 等）。"""
+    from urllib.parse import urlparse
+    hosts = set()
+    for host in conf.get("hosts") or ():
+        host = str(host or "").strip().lstrip(".").lower()
+        if host:
+            hosts.add(host)
+    for key in ("login_url", "logout_url"):
+        try:
+            host = (urlparse(str(conf.get(key) or "")).hostname or "").strip().lstrip(".").lower()
+            if host:
+                hosts.add(host)
+        except Exception:
+            pass
+    expanded = set()
+    for host in list(hosts):
+        expanded.add(host)
+        if not host.startswith("www."):
+            expanded.add("www." + host)
+        for prefix in ("passport.", "login.", "sso.", "m.", "mobile."):
+            expanded.add(prefix + host)
+        parts = host.split(".")
+        if len(parts) > 2:
+            expanded.add(".".join(parts[1:]))
+    return sorted(expanded)
+
+
+def _platform_cookie_form():
+    """返回主窗口的 WinForms 宿主与 WebView2 控件；Cookie 操作必须走 UI 线程。"""
+    win = _WV or _SITE_WV
+    form = None
+    try:
+        from webview.platforms import winforms
+        form = winforms.BrowserView.instances.get(getattr(win, "uid", "")) if win else None
+    except Exception:
+        form = None
+    control = getattr(form, "webview", None)
+    if control is None and form is not None:
+        control = getattr(getattr(form, "browser", None), "webview", None)
+    return form, control
+
+
+def _platform_host_match(domain: str, hosts) -> bool:
+    d = str(domain or "").strip().lstrip(".").lower()
+    for h in hosts:
+        if d == h or d.endswith("." + h):
+            return True
+    return False
+
+
+def export_platform_cookies(platform: str) -> dict:
+    """导出指定平台的 Cookie（只返回内存对象，供已配对设备加密同步）。
+
+    返回 name/value/domain/path/expires/secure/http_only/same_site；
+    value 是账号会话凭证，调用方不得写日志或落明文盘。
+    """
+    try:
+        from engine.platforms import PLATFORMS
+        conf = PLATFORMS.get(str(platform or "").strip().lower()) or {}
+        if not conf:
+            return {"ok": False, "message": "未知平台"}
+        form, control = _platform_cookie_form()
+        if control is None or form is None:
+            return {"ok": False, "message": "WebView2 窗口未就绪"}
+        hosts = _platform_cookie_hosts(conf)
+        uris = []
+        for host in hosts:
+            for path in ("/", "/sso/", "/passport/", "/login/"):
+                uris.append("https://%s%s" % (host, path))
+        cookies = {}
+        done = threading.Semaphore(0)
+        state = {"pending": 0, "error": ""}
+        from System import Action, Func, Type, DateTime
+        from System.Globalization import CultureInfo
+        from System.Threading.Tasks import Task
+        from System.Collections.Generic import List
+        from webview.platforms.edgechromium import CoreWebView2Cookie
+
+        def _start_on_ui():
+            try:
+                manager = control.CoreWebView2.CookieManager
+                scheduler = form.browser.syncContextTaskScheduler
+
+                def _on_cookies(task):
+                    try:
+                        for c in task.Result:
+                            try:
+                                if not _platform_host_match(str(c.Domain), hosts):
+                                    continue
+                                key = (str(c.Name), str(c.Domain), str(c.Path))
+                                exp = ""
+                                try:
+                                    if not bool(c.IsSession):
+                                        exp = c.Expires.ToString("o", CultureInfo.InvariantCulture)
+                                except Exception:
+                                    exp = ""
+                                try:
+                                    same = int(c.SameSite)
+                                except Exception:
+                                    same = 0
+                                cookies[key] = {
+                                    "name": str(c.Name), "value": str(c.Value),
+                                    "domain": str(c.Domain), "path": str(c.Path),
+                                    "expires": exp, "secure": bool(c.IsSecure),
+                                    "http_only": bool(c.IsHttpOnly), "same_site": same,
+                                }
+                            except Exception:
+                                pass
+                    except Exception:
+                        pass
+                    finally:
+                        done.release()
+
+                pending = 0
+                for uri in uris:
+                    try:
+                        manager.GetCookiesAsync(uri).ContinueWith(
+                            Action[Task[List[CoreWebView2Cookie]]](_on_cookies), scheduler)
+                        pending += 1
+                    except Exception:
+                        pass
+                state["pending"] = pending
+                if pending == 0:
+                    state["error"] = "没有可枚举的 Cookie 域名"
+            except Exception as e:
+                state["error"] = "%s: %s" % (type(e).__name__, str(e)[:120])
+                for _ in uris:
+                    done.release()
+
+        try:
+            form.Invoke(Func[Type](_start_on_ui))
+        except Exception as e:
+            return {"ok": False, "message": "UI 线程调用失败 %s: %s" % (type(e).__name__, str(e)[:120])}
+        for _ in range(int(state.get("pending") or 0)):
+            if not done.acquire(timeout=10):
+                return {"ok": False, "message": "读取 Cookie 超时"}
+        if state.get("error"):
+            return {"ok": False, "message": state["error"]}
+        values = list(cookies.values())
+        return {"ok": True, "platform": platform, "cookies": values,
+                "count": len(values), "hosts": len(hosts)}
+    except Exception as e:
+        return {"ok": False, "message": "%s: %s" % (type(e).__name__, str(e)[:120])}
+
+
+def import_platform_cookies(platform: str, cookies) -> dict:
+    """把已配对设备发来的平台 Cookie 写入本机 WebView2。"""
+    try:
+        from engine.platforms import PLATFORMS
+        conf = PLATFORMS.get(str(platform or "").strip().lower()) or {}
+        if not conf:
+            return {"ok": False, "message": "未知平台"}
+        if not isinstance(cookies, list) or not cookies:
+            return {"ok": False, "message": "没有可导入的 Cookie"}
+        form, control = _platform_cookie_form()
+        if control is None or form is None:
+            return {"ok": False, "message": "WebView2 窗口未就绪"}
+        state = {"ok": False, "count": 0, "message": "未导入"}
+        from System import Action, Func, Type, DateTime
+        from System.Globalization import CultureInfo, DateTimeStyles
+        from System.Threading.Tasks import Task
+        from System.Collections.Generic import List
+
+        def _import_on_ui():
+            try:
+                manager = control.CoreWebView2.CookieManager
+                try:
+                    from Microsoft.Web.WebView2.Core import CoreWebView2CookieSameSite
+                except Exception:
+                    CoreWebView2CookieSameSite = None
+                for item in cookies:
+                    try:
+                        name = str(item.get("name") or "")
+                        value = str(item.get("value") or "")
+                        domain = str(item.get("domain") or "")
+                        path = str(item.get("path") or "/")
+                        if not name or not domain:
+                            continue
+                        cookie = manager.CreateCookie(name, value, domain, path)
+                        try:
+                            cookie.IsHttpOnly = bool(item.get("http_only"))
+                        except Exception:
+                            pass
+                        try:
+                            cookie.IsSecure = bool(item.get("secure"))
+                        except Exception:
+                            pass
+                        exp = str(item.get("expires") or "")
+                        if exp:
+                            try:
+                                cookie.Expires = DateTime.Parse(
+                                    exp, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind)
+                            except Exception:
+                                pass
+                        same = int(item.get("same_site") or 0)
+                        if CoreWebView2CookieSameSite is not None and same in (1, 2):
+                            try:
+                                cookie.SameSite = CoreWebView2CookieSameSite(same)
+                            except Exception:
+                                pass
+                        manager.AddOrUpdateCookie(cookie)
+                        state["count"] += 1
+                    except Exception:
+                        pass
+                state["ok"] = state["count"] > 0
+                state["message"] = "已导入 %d 个 Cookie" % state["count"]
+            except Exception as e:
+                state["message"] = "%s: %s" % (type(e).__name__, str(e)[:140])
+
+        try:
+            form.Invoke(Func[Type](_import_on_ui))
+        except Exception as e:
+            return {"ok": False, "message": "UI 线程调用失败 %s: %s" % (type(e).__name__, str(e)[:120])}
+        return {"ok": state["ok"], "platform": platform, "count": state["count"],
+                "message": state["message"]}
+    except Exception as e:
+        return {"ok": False, "message": "%s: %s" % (type(e).__name__, str(e)[:120])}
+
+
 def clear_platform_cookies(platform: str) -> dict:
     """清掉指定平台在本机的全部 Cookie，不影响其它平台域名。
 

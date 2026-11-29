@@ -385,6 +385,9 @@ def make_handler(inst: Instance):
                         return _json(self, inst.sync.sync_now())
                     if p == "/api/sync/full":
                         return _json(self, inst.sync.start_full_sync(str(body.get("peer_id") or "")))
+                    if p == "/api/sync/platforms":
+                        return _json(self, inst.sync.push_platforms(
+                            str(body.get("peer_id") or ""), body.get("platforms") or []))
                     if p == "/api/sync/discover":
                         inst.sync._broadcast()
                         return _json(self, {"ok": True,

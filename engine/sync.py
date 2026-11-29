@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -39,6 +40,70 @@ FULL_SYNC_SECTIONS = ("news", "articles", "prices", "tasks", "signals",
 
 def _fp(text: str, n: int = 12) -> str:
     return hashlib.sha256((text or "").encode("utf-8", "replace")).hexdigest()[:n]
+
+
+_PLATFORM_SYNC_LABEL = b"golddesk-platform-cookie-sync-v1"
+
+
+def _platform_sync_key(secret: str) -> bytes:
+    return hmac.new((secret or "").encode("utf-8"), _PLATFORM_SYNC_LABEL,
+                    hashlib.sha256).digest()
+
+
+def _xor_stream(data: bytes, key: bytes, nonce: bytes) -> bytes:
+    out = bytearray(len(data))
+    pos = 0
+    counter = 0
+    while pos < len(data):
+        block = hmac.new(key, nonce + counter.to_bytes(4, "big"), hashlib.sha256).digest()
+        n = min(len(block), len(data) - pos)
+        for i in range(n):
+            out[pos + i] = data[pos + i] ^ block[i]
+        pos += n
+        counter += 1
+    return bytes(out)
+
+
+def seal_platform_payload(secret: str, payload: dict) -> dict:
+    """用配对密钥派生的流密钥加密 Cookie 载荷（不新增第三方依赖）。
+
+    HTTP 本身不是 TLS，因此 Cookie 值必须单独加密；信封带 HMAC-SHA256 校验。
+    """
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    key = _platform_sync_key(secret)
+    nonce = secrets.token_bytes(16)
+    cipher = _xor_stream(raw, key, nonce)
+    tag = hmac.new(key, b"tag" + nonce + cipher, hashlib.sha256).hexdigest()
+    return {
+        "v": 1,
+        "nonce": base64.b64encode(nonce).decode("ascii"),
+        "data": base64.b64encode(cipher).decode("ascii"),
+        "tag": tag,
+    }
+
+
+def open_platform_payload(secret: str, envelope: dict) -> dict:
+    """校验并解密 seal_platform_payload 的信封；失败抛 ValueError。"""
+    if not isinstance(envelope, dict) or int(envelope.get("v") or 0) != 1:
+        raise ValueError("同步包版本不支持")
+    try:
+        nonce = base64.b64decode(str(envelope.get("nonce") or ""), validate=True)
+        cipher = base64.b64decode(str(envelope.get("data") or ""), validate=True)
+    except Exception:
+        raise ValueError("同步包格式错误")
+    if len(nonce) < 16 or not cipher:
+        raise ValueError("同步包内容为空")
+    key = _platform_sync_key(secret)
+    expected = hmac.new(key, b"tag" + nonce + cipher, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, str(envelope.get("tag") or "")):
+        raise ValueError("同步包校验失败")
+    try:
+        obj = json.loads(_xor_stream(cipher, key, nonce).decode("utf-8"))
+    except Exception:
+        raise ValueError("同步包无法解密")
+    if not isinstance(obj, dict):
+        raise ValueError("同步包结构错误")
+    return obj
 
 
 def _mask_email(email: str) -> str:
@@ -156,6 +221,9 @@ class _P2PHandler(BaseHTTPRequestHandler):
                 return self._reply(self.service.handle_proxy_mail(body, peer))
             if path == "/p2p/v1/sent":
                 return self._reply(self.service.receive_ledger(body))
+            if path == "/p2p/v1/platform/import":
+                return self._reply(self.service.receive_platform_package(
+                    str(peer.get("secret") or ""), (body or {}).get("package") or {}))
             if path == "/p2p/v1/bundle":
                 return self._reply(self.service.handle_bundle(body))
             return self._reply({"ok": False, "message": "未知接口"}, 404)
@@ -190,6 +258,7 @@ class SyncService:
         self.last_error = ""
         self.last_full_sync = ""
         self._full_lock = threading.Lock()
+        self._platform_lock = threading.Lock()
         self._full_state = {
             "running": False, "phase": "", "message": "", "percent": 0,
             "started_at": "", "finished_at": "", "error": "", "peers": 0,
@@ -634,6 +703,162 @@ class SyncService:
                     os.remove(tmp)
             except OSError:
                 pass
+
+    def push_platforms(self, peer_id: str, platforms: list) -> dict:
+        """把本机已登录平台的 Cookie 加密推送到指定已配对在线设备。
+
+        只发送用户勾选的平台；不会修改对方其他平台。载荷用配对密钥派生的
+        流密钥加密并带 HMAC 校验，避免 Cookie 值在局域网 HTTP 上明文传输。
+        """
+        if not self.auto_sync:
+            return {"ok": False, "message": "请先打开本机的自动同步"}
+        peer_id = str(peer_id or "").strip()
+        keys = []
+        for key in platforms or []:
+            key = str(key or "").strip().lower()
+            if key and key not in keys:
+                keys.append(key)
+        if not peer_id:
+            return {"ok": False, "message": "请选择要同步到的设备"}
+        if not keys:
+            return {"ok": False, "message": "请至少勾选一个平台"}
+        with self._platform_lock:
+            self.refresh_peers(force=True)
+            with self.lock:
+                p = self.peers.get(peer_id)
+                if not p:
+                    return {"ok": False, "message": "未找到该设备，请重新发现并配对"}
+                if self._online(p) is False:
+                    return {"ok": False, "message": "对方设备离线，请先在对方电脑打开程序并开启自动同步"}
+                p = dict(p)
+            try:
+                from .platforms import PLATFORMS, status as platform_status
+                import launcher
+            except Exception as e:
+                return {"ok": False, "message": "平台模块未就绪：%s" % (type(e).__name__,)}
+
+            rows = {}
+            try:
+                for row in (platform_status(self.data_dir).get("platforms") or []):
+                    rows[row.get("key")] = row
+            except Exception:
+                rows = {}
+            payload_platforms = []
+            skipped = []
+            for key in keys:
+                conf = PLATFORMS.get(key)
+                if not conf:
+                    skipped.append({"platform": key, "reason": "未知平台"})
+                    continue
+                if not (rows.get(key) or {}).get("logged_in"):
+                    skipped.append({"platform": key, "name": conf.get("name") or key,
+                                    "reason": "本机该平台未登录"})
+                    continue
+                exp = launcher.export_platform_cookies(key)
+                if not exp.get("ok"):
+                    skipped.append({"platform": key, "name": conf.get("name") or key,
+                                    "reason": exp.get("message") or "Cookie 导出失败"})
+                    continue
+                if not exp.get("cookies"):
+                    skipped.append({"platform": key, "name": conf.get("name") or key,
+                                    "reason": "没有读到有效 Cookie"})
+                    continue
+                payload_platforms.append({
+                    "key": key,
+                    "name": conf.get("name") or key,
+                    "cookies": exp.get("cookies") or [],
+                })
+            if not payload_platforms:
+                return {"ok": False, "message": "没有可同步的已登录平台", "skipped": skipped}
+
+            payload = {
+                "from": self.instance_id,
+                "from_name": self.status_payload().get("name") or "",
+                "ts": iso_bj(),
+                "platforms": payload_platforms,
+            }
+            envelope = seal_platform_payload(str(p.get("secret") or ""), payload)
+            raw_size = len(json.dumps(envelope, ensure_ascii=False).encode("utf-8"))
+            if raw_size > 6 * 1024 * 1024:
+                return {"ok": False, "message": "平台 Cookie 包超过 6MB，请减少勾选平台"}
+            status, obj = self._request(
+                "POST", p.get("host") or "", int(p.get("p2p_port") or P2P_PORT_BASE),
+                "/p2p/v1/platform/import", {"package": envelope}, peer=p, timeout=60)
+            if status != 200:
+                return {"ok": False, "message": (obj or {}).get("message") or
+                        "对方接收失败（HTTP %s）" % (status or "无响应"), "skipped": skipped}
+            if not obj.get("ok"):
+                return {"ok": False, "message": obj.get("message") or "对方未能导入平台登录态",
+                        "skipped": skipped, "results": obj.get("results") or []}
+            return {"ok": True, "message": obj.get("message") or "平台登录态已同步",
+                    "peer": p.get("name") or p.get("id") or "",
+                    "results": obj.get("results") or [], "skipped": skipped,
+                    "sent": [x.get("name") or x.get("key") for x in payload_platforms]}
+
+    def receive_platform_package(self, secret: str, package: dict) -> dict:
+        """接收并导入已配对设备推送的平台 Cookie 包。"""
+        try:
+            obj = open_platform_payload(secret, package)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+        except Exception as e:
+            return {"ok": False, "message": "同步包解析失败：%s" % (type(e).__name__,)}
+        source = str(obj.get("from") or "")
+        if source and source == self.instance_id:
+            return {"ok": False, "message": "不能同步到本机自身"}
+        from .platforms import PLATFORMS, sync_live_state
+        import launcher
+        results = []
+        for item in obj.get("platforms") or []:
+            if not isinstance(item, dict):
+                continue
+            key = str(item.get("key") or "").strip().lower()
+            conf = PLATFORMS.get(key)
+            if not conf:
+                results.append({"key": key, "ok": False, "message": "未知平台"})
+                continue
+            cookies = item.get("cookies") or []
+            if not isinstance(cookies, list) or not cookies:
+                results.append({"key": key, "name": conf.get("name") or key,
+                                "ok": False, "message": "没有 Cookie"})
+                continue
+            cleared = launcher.clear_platform_cookies(key)
+            if not cleared.get("ok"):
+                results.append({"key": key, "name": conf.get("name") or key,
+                                "ok": False, "message": "清理旧 Cookie 失败：%s" %
+                                (cleared.get("message") or "")})
+                continue
+            imp = launcher.import_platform_cookies(key, cookies)
+            if not imp.get("ok"):
+                try:
+                    sync_live_state(self.data_dir, key, [], logged=False)
+                except Exception:
+                    pass
+                results.append({"key": key, "name": conf.get("name") or key,
+                                "ok": False, "message": imp.get("message") or "导入失败"})
+                continue
+            names = []
+            for c in cookies:
+                try:
+                    n = str(c.get("name") or "")
+                    if n and n not in names:
+                        names.append(n)
+                except Exception:
+                    pass
+            try:
+                sync_live_state(self.data_dir, key, names, logged=True)
+            except Exception:
+                pass
+            results.append({"key": key, "name": conf.get("name") or key,
+                            "ok": True, "message": "已导入 %d 个 Cookie" % int(imp.get("count") or 0)})
+        ok_rows = [x for x in results if x.get("ok")]
+        fail_rows = [x for x in results if not x.get("ok")]
+        if not ok_rows:
+            return {"ok": False, "message": "平台登录态导入失败", "results": results}
+        msg = "已同步 %d 个平台" % len(ok_rows)
+        if fail_rows:
+            msg += "，%d 个失败" % len(fail_rows)
+        return {"ok": True, "message": msg, "results": results}
 
     def _full_worker(self, peer_id: str):
         name = ""
