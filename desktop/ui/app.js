@@ -2849,7 +2849,7 @@
                   'mil_defensenews', 'mil_defenseone', 'mil_militarytimes', 'mil_airforcetimes',
                   'mil_navalnews', 'mil_taskpurpose', 'mil_globaltimes', 'mil_france24', 'mil_un',
                   'mil_reuters', 'mil_ap',
-                  'weibo', 'baidu', 'douyin', 'bilibili', 'zhihu'];
+                  'weibo', 'baidu', 'douyin', 'bilibili', 'zhihu', 'toutiao'];
 
   function loadDailyAll(plan, daily, brief, stock, mil) {
     /* 统一设置：时间 / AI / 合并邮件 / 汇总周期 / 汇总时间 */
@@ -2865,8 +2865,9 @@
     /* 各模块只保留采集范围 */
     setSw('f_dn_cctv', daily.cctv_enabled !== false); $('f_dn_cctv_max').value = daily.cctv_max_items || 20;
     setSw('f_dn_hot', daily.hot_enabled !== false); $('f_dn_hot_max').value = daily.hot_max_items || 10;
+    setSw('f_dn_hot_body', daily.hot_body_enabled !== false);
     var hs = daily.hot_sources || {};
-    ['weibo', 'baidu', 'douyin', 'bilibili', 'zhihu'].forEach(function (k) {
+    ['weibo', 'baidu', 'douyin', 'bilibili', 'zhihu', 'toutiao'].forEach(function (k) {
       $('f_dn_hs_' + k).checked = hs[k] !== false; });
     $('f_bf_max').value = brief.max_items || 40;
     $('f_st_max').value = stock.max_items || 40;
@@ -2887,9 +2888,10 @@
       /* 四个模块不再单独发信：邮件统一由 daily_all 合并发送 */
       daily: { cctv_enabled: isOn('f_dn_cctv'), cctv_max_items: parseInt($('f_dn_cctv_max').value, 10) || 20,
                hot_enabled: isOn('f_dn_hot'), hot_max_items: parseInt($('f_dn_hot_max').value, 10) || 10,
+               hot_body_enabled: isOn('f_dn_hot_body'),
                hot_sources: { weibo: $('f_dn_hs_weibo').checked, baidu: $('f_dn_hs_baidu').checked,
                               douyin: $('f_dn_hs_douyin').checked, bilibili: $('f_dn_hs_bilibili').checked,
-                              zhihu: $('f_dn_hs_zhihu').checked },
+                              zhihu: $('f_dn_hs_zhihu').checked, toutiao: $('f_dn_hs_toutiao').checked },
                send_mail: false, digest_send_mail: false },
       brief: { max_items: parseInt($('f_bf_max').value, 10) || 40, send_mail: false, digest_send_mail: false },
       stock: { max_items: parseInt($('f_st_max').value, 10) || 40, send_mail: false, digest_send_mail: false },
@@ -3073,7 +3075,9 @@
     $('dlSummary').innerHTML = '<div class="gtstats" style="grid-template-columns:repeat(4,1fr)">' +
       stats.map(function (s) { return '<div class="st"><small>' + s[0] + '</small><b>' + s[1] + '</b> ' + s[2] + '</div>'; }).join('') + '</div>' +
       '<div class="kv"><b>正文本机保存</b><span>' + (d.article
-        ? (d.article.with_content + ' / ' + d.article.total + ' 条' + (d.article.exists ? ' · 已写入 ' + String(d.article.path || '').split(/[\\/]/).pop() : ' · 文件未生成'))
+        ? (d.article.with_content + ' / ' + d.article.total + ' 条' +
+           (d.article.hot_total ? ' · 热搜正文 ' + d.article.hot_with_content + '/' + d.article.hot_total : '') +
+           (d.article.exists ? ' · 已写入 ' + String(d.article.path || '').split(/[\\/]/).pop() : ' · 文件未生成'))
         : '—') + '</span></div>' +
       '<div class="kv"><b>下一次生成</b><span>' + esc(d.next_daily) + '</span></div>' +
       '<div class="kv"><b>下一次汇总</b><span>' + esc(d.next_digest) + '</span></div>' +
@@ -3118,8 +3122,16 @@
       var title = key
         ? '<a href="javascript:void(0)" onclick="viewArticle(\'' + key + '\')" title="看本机保存的正文">' + esc(it.title) + '</a>'
         : (it.url ? '<a href="' + esc(it.url) + '" target="_blank" rel="noopener">' + esc(it.title) + '</a>' : esc(it.title));
-      var mark = (key && it.has_content) ? '<span class="meta"> · 本机正文</span>'
-        : (key && it.art_status === 'skip' ? '<span class="meta"> · 热搜词条无正文</span>' : '');
+      var mark = '';
+      if (key && it.has_content) {
+        var kindCn = { article: '本机正文', topic: '聚合正文', question: '问答正文',
+                       search_summary: '搜索摘要', video_summary: '视频摘要' }[it.art_kind || ''] || '本机正文';
+        mark = '<span class="meta"> · ' + kindCn + '</span>';
+      } else if (key && it.art_status) {
+        var stCn = { need_login: '需登录', blocked: '抓取受限', fail: '抓取失败',
+                     no_body: '无正文', skip: '热搜词条无正文' }[it.art_status] || '';
+        if (stCn) mark = '<span class="meta" title="' + esc(it.art_reason || '') + '"> · ' + stCn + '</span>';
+      }
       var meta = it.source ? '<span class="meta"> · ' + esc(it.source) + '</span>' : '';
       if (DK === 'stock' && it.market) {
         var mk = { cn: 'A 股', hk: '港股', us: '美股', jp: '日经', eu: '欧洲', global: '全球' }[it.market] || it.market;
@@ -3127,7 +3139,7 @@
       }
       return '<li>' + title +
         (pub ? '<span class="meta"> · ' + pub + '</span>' : '') + (DK === 'brief' || DK === 'stock' ? meta : '') + mark + hv +
-        (it.summary ? '<div class="sum">' + esc(it.summary) + '</div>' : '') + '</li>';
+        (it.summary && it.summary !== it.title ? '<div class="sum">' + esc(it.summary) + '</div>' : '') + '</li>';
     };
     if (DK === 'brief' || DK === 'stock') {
       html = items.length ? '<ol class="nlist">' + items.map(one).join('') + '</ol>'
@@ -3177,24 +3189,27 @@
   }
   window.viewTodayDoc = viewTodayDoc;
   /* 列表点标题 → 读本机保存的正文（没存过就让后端按需抓一次） */
-  var ART = null, ART_PLATFORM = '';
+  var ART = null, ART_PLATFORM = '', ART_KEY = '';
   function articleItem(key) {
     var items = (DL && DL.items) || [];
     for (var i = 0; i < items.length; i++) if (items[i].akey === key) return items[i];
     return {};
   }
-  function viewArticle(key) {
+  function viewArticle(key, force) {
     var it = articleItem(key) || {};
-    ART = null; ART_PLATFORM = '';
+    ART = null; ART_PLATFORM = ''; ART_KEY = key;
     $('artTitle').textContent = it.title || '正文';
     $('artMeta').textContent = '正在读取本机正文…';
     $('artBody').innerHTML = '<div class="empty">正在读取…</div>';
     $('artOpen').style.display = 'none';
     $('artLogin').style.display = 'none';
+    $('artRetry').style.display = 'none';
     $('artModal').className = 'modal-mask show';
     api('/api/daily/article?key=' + encodeURIComponent(key) +
         '&url=' + encodeURIComponent(it.url || '') +
-        '&title=' + encodeURIComponent(it.title || '')).then(function (r) {
+        '&title=' + encodeURIComponent(it.title || '') +
+        '&platform=' + encodeURIComponent(it.src || '') +
+        (force ? '&force=1' : '')).then(function (r) {
       var d = (r && r.data) || {};
       ART = d;
       if (!ok(r)) {
@@ -3202,18 +3217,25 @@
         $('artBody').innerHTML = '<div class="empty">' + esc(d.message || '读取失败') + '</div>';
         return;
       }
+      var kindCn = { article: '文章正文', topic: '话题聚合', question: '问答正文',
+                     search_summary: '搜索摘要', video_summary: '视频摘要' }[d.content_kind || ''] || '';
       var meta = [it.src_name || it.source || '', it.published_at_bj ? String(it.published_at_bj).slice(11, 16) : '']
         .filter(function (x) { return !!x; }).join(' · ');
-      $('artMeta').textContent = meta + (d.chars ? ' · ' + d.chars + ' 字' : '') +
+      $('artMeta').textContent = meta + (kindCn ? ' · ' + kindCn : '') +
+        (d.chars ? ' · ' + d.chars + ' 字' : '') +
         (d.fetched_at ? ' · 本机保存于 ' + fmtTs(d.fetched_at) : '');
       $('artBody').innerHTML = (d.status === 'ok' && d.content)
         ? d.content.split(/\n{2,}/).map(function (p) { return '<p>' + esc(p) + '</p>'; }).join('')
-        : '<div class="empty">' + esc(d.message || '这篇没抓到正文') + '</div>';
-      if (d.url) { $('artOpen').href = d.url; $('artOpen').style.display = ''; }
+        : '<div class="empty">' + esc(d.message || d.reason || '这篇没抓到正文') + '</div>';
+      var openUrl = d.source_url || d.final_url || d.url || it.url || '';
+      if (openUrl) { $('artOpen').href = openUrl; $('artOpen').style.display = ''; }
       if (d.status === 'need_login' && d.platform) {
         ART_PLATFORM = d.platform;
         $('artLogin').textContent = '登录' + (d.platform_name || '') + '后查看';
         $('artLogin').style.display = '';
+      }
+      if (['fail', 'blocked', 'need_login'].indexOf(d.status) >= 0) {
+        $('artRetry').style.display = '';
       }
     }).catch(function () {
       $('artMeta').textContent = '';
@@ -3221,6 +3243,12 @@
     });
   }
   window.viewArticle = viewArticle;
+  function retryArticle() {
+    if (!ART_KEY) return;
+    toast('正在重新抓取这条正文…');
+    viewArticle(ART_KEY, true);
+  }
+  window.retryArticle = retryArticle;
   function openArticlePlatformLogin() {
     if (!ART_PLATFORM) return;
     openPlatformLogin(ART_PLATFORM);
@@ -3240,7 +3268,7 @@
   window.closeDoc = closeDoc;
   function runDaily() {
     var b = $('dlRunBtn'); b.disabled = true; b.textContent = '正在生成…';
-    toast('正在' + (DK === 'news' ? '采集央视新闻与热搜' : (DK === 'mil' ? '采集国内与国际军事要闻' : (DK === 'stock' ? '采集股市资讯并研判' : '获取当日资讯')) ) + '并做 AI 总结，约需 10–40 秒');
+    toast('正在' + (DK === 'news' ? '采集央视新闻、热搜并抓取正文' : (DK === 'mil' ? '采集国内与国际军事要闻' : (DK === 'stock' ? '采集股市资讯并研判' : '获取当日资讯')) ) + '并做 AI 总结，' + (DK === 'news' ? '首次抓热搜正文约需 1–3 分钟' : '约需 10–40 秒'));
     api('/api/daily/run', 'POST', { kind: DK }).then(function (r) {
       b.disabled = false; b.textContent = DK === 'news' ? '立即采集并 AI 总结'
         : (DK === 'mil' ? '立即采集军事要闻并 AI 总结'

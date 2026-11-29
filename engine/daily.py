@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """每日新闻 / 每日黄金 / 每日股市 / 每日军事新闻：采集 → AI 总结 → 每日 Markdown 文档 → 周期汇总 → 邮箱。
 
-每日新闻（kind=news）：央视网要闻/国内/国际/社会/科技 + 微博/百度/抖音/B站/知乎热搜，
-                     按栏目与平台排名列表展示，AI 归纳成日报。
+每日新闻（kind=news）：央视网要闻/国内/国际/社会/科技 + 微博/百度/抖音/B站/知乎/今日头条热搜，
+                     按栏目与平台排名列表展示，AI 归纳成日报。热搜条目会尽量抓落地页正文，
+                     需登录/视频页/无长正文的条目保留状态和原因。
 每日黄金（kind=brief）：本端已采集的财经要闻（news_item 表）按日落成文档，AI 归纳当日要点。
 每日股市（kind=stock）：股市资讯单独采集进 stock_news_item 表，按日落成文档，附当日股市研判。
 
@@ -25,7 +26,7 @@ from calendar import monthrange
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from urllib.parse import quote, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from .config import DIGEST_PERIOD_CN, digest_periods
 from .util import DISCLAIMER_MD, bj_str, http_get, iso_bj, now_bj, short_hash
@@ -68,6 +69,9 @@ HOT_SOURCES = [
     {"id": "zhihu", "name": "知乎热榜", "parser": "zhihu",
      "url": "https://api.zhihu.com/topstory/hot-list?limit=50",
      "headers": {"Referer": "https://www.zhihu.com/hot"}},
+    {"id": "toutiao", "name": "今日头条热榜", "parser": "toutiao",
+     "url": "https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc",
+     "headers": {"Referer": "https://www.toutiao.com/", "Accept": "application/json"}},
 ]
 
 NEWS_DAY_SYSTEM = """你是新闻编辑助理，读者是一位关注黄金与宏观经济的中国个人投资者。
@@ -315,8 +319,21 @@ def _p_zhihu(text: str) -> list[dict]:
     return out
 
 
+def _p_toutiao(text: str) -> list[dict]:
+    out = []
+    for a in (_jsonp(text).get("data") or []):
+        t = _clean(a.get("Title"))
+        if not t:
+            continue
+        cid = str(a.get("ClusterIdStr") or a.get("ClusterId") or "").strip()
+        url = "https://www.toutiao.com/trending/%s/" % cid if cid else _clean(a.get("Url"))
+        out.append({"title": t, "hot": a.get("HotValue"), "url": url,
+                    "summary": _clean(a.get("QueryWord") or "")[:120]})
+    return out
+
+
 PARSERS = {"cctv": _p_cctv, "weibo": _p_weibo, "baidu": _p_baidu, "douyin": _p_douyin,
-           "bilibili": _p_bilibili, "zhihu": _p_zhihu}
+           "bilibili": _p_bilibili, "zhihu": _p_zhihu, "toutiao": _p_toutiao}
 
 
 def _fetch(url: str, parser_name: str, headers: dict | None = None, timeout: float = 12.0):
@@ -373,10 +390,12 @@ def collect_daily(cfg: dict, day: str) -> tuple[list[dict], dict, dict]:
                 pub = ""
                 if sid.startswith("cctv_") and it.get("time"):
                     pub = it["time"][:16]
+                url = it.get("url") or "" if sid.startswith("cctv_") else \
+                    canonical_hot_url(sid, it.get("url") or "")
                 dedup = ("cctv|" + it["id"]) if it.get("id") else \
                     short_hash("%s|%s|%s|%s" % (day, sid, i, it["title"]))
                 items.append({"src": sid, "src_name": sname, "rank": i, "title": it["title"],
-                              "summary": it.get("summary") or "", "url": it.get("url") or "",
+                              "summary": it.get("summary") or "", "url": url,
                               "hot_value": _int(it.get("hot")), "hot_text": it.get("hot_text") or "",
                               "published_at_bj": pub, "dedup_hash": dedup})
     cctv = [x for x in items if x["src"].startswith("cctv_")]
@@ -765,7 +784,9 @@ def _drop_empty_review(md: str) -> str:
 # ---------- 正文抓取：存到本机，列表点标题就能看全文 ----------
 ARTICLE_MAX_CHARS = 8000      # 单篇正文最多留多少字
 ARTICLE_RUN_LIMIT = 40        # 单次每日生成最多抓多少篇（已缓存的直接复用）
+HOT_BODY_RUN_LIMIT = 60       # 热搜最多 6 个平台 × 10 条
 ARTICLE_WORKERS = 6
+HOT_ARTICLE_WORKERS = 3       # WebView 渲染本身串行，线程只负责排队和静态页
 ARTICLE_TIMEOUT = 12.0
 ART_NAME = "正文"
 
@@ -783,6 +804,94 @@ _LEAD_JUNK = ("下载新浪财经", "下载客户端", "登录后", "海量资�
 def article_key(url: str) -> str:
     """正文缓存的键：链接哈希，同一篇跨天只存一份。"""
     return short_hash((url or "").strip())
+
+
+HOT_IDS = {s["id"] for s in HOT_SOURCES}
+
+
+def is_hot_src(src: str) -> bool:
+    return (src or "") in HOT_IDS
+
+
+def _norm_hot_title(title: str) -> str:
+    return re.sub(r"\s+", "", (title or "").replace("#", "").strip()).lower()
+
+
+def hot_article_key(platform: str, title: str, url: str = "") -> str:
+    """热搜正文键：优先用平台 + 词条，搜索参数变化不会重复建缓存。"""
+    t = _norm_hot_title(title)
+    if t:
+        return short_hash("hot|%s|%s" % (platform or "", t))
+    return article_key(url)
+
+
+def row_article_key(r: dict) -> str:
+    """列表行与缓存共用的键：热搜按词条，普通稿件按 URL。"""
+    src = str(r.get("src") or "")
+    if is_hot_src(src):
+        return hot_article_key(src, r.get("title") or "", r.get("url") or "")
+    return article_key(r.get("url") or "")
+
+
+def canonical_hot_url(platform: str, url: str) -> str:
+    """去掉热搜链接里的跟踪参数，保留可打开的稳定地址。"""
+    u = (url or "").strip()
+    if platform == "toutiao":
+        m = re.search(r"/trending/(\d+)", u)
+        return "https://www.toutiao.com/trending/%s/" % m.group(1) if m else u
+    if platform == "zhihu":
+        m = re.search(r"/question/(\d+)", u)
+        return "https://www.zhihu.com/question/%s" % m.group(1) if m else u
+    try:
+        parts = urlsplit(u)
+        q = parse_qs(parts.query)
+    except Exception:
+        return u
+    if platform == "baidu":
+        wd = (q.get("wd") or [""])[0]
+        return "https://www.baidu.com/s?wd=" + quote(wd) if wd else u
+    if platform == "weibo":
+        kw = (q.get("q") or [""])[0]
+        return "https://s.weibo.com/weibo?q=" + quote(kw, safe="") if kw else u
+    if platform == "douyin":
+        path = parts.path or ""
+        return "https://www.douyin.com" + path if path.startswith("/search/") else u
+    if platform == "bilibili":
+        kw = (q.get("keyword") or [""])[0]
+        return "https://search.bilibili.com/all?keyword=" + quote(kw) if kw else u
+    return u
+
+
+def hot_content_kind(platform: str, url: str = "") -> str:
+    u = (url or "").lower()
+    if platform == "zhihu":
+        return "question"
+    if platform in ("douyin", "bilibili"):
+        return "video_summary"
+    if platform == "baidu" or platform == "weibo":
+        return "search_summary"
+    if platform == "toutiao":
+        return "topic"
+    if "/article/" in u or "/a/" in u or "/news/" in u:
+        return "article"
+    return "topic"
+
+
+def text_to_html(text: str) -> str:
+    """把纯文本正文转成可安全嵌入本地 HTML 的段落。"""
+    paras = [p.strip() for p in re.split(r"\n{2,}", text or "") if p.strip()]
+    return "".join("<p>%s</p>" % _html.escape(p) for p in paras)
+
+
+def normalize_paragraphs(text: str) -> str:
+    """把 WebView 抽出来的单换行文本整理成空行分段，正文 HTML 才不会挤成一块。"""
+    s = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    s = s.replace("\u200b", "").replace("\ufeff", "")
+    if not s:
+        return ""
+    if "\n\n" not in s:
+        s = re.sub(r"\n+", "\n\n", s)
+    return re.sub(r"\n{3,}", "\n\n", s)[:ARTICLE_MAX_CHARS].strip()
 
 
 def _art_unsupported(url: str) -> bool:
@@ -887,6 +996,65 @@ def fetch_article(url: str, timeout: float = ARTICLE_TIMEOUT, data_dir: str = ""
     return {"status": "ok", "content": content, "chars": len(content), "reason": ""}
 
 
+def fetch_hot_article(row: dict, data_dir: str = "") -> dict:
+    """抓一条热搜的落地页正文；平台页走带登录态的 WebView2 渲染。"""
+    platform = str(row.get("src") or "")
+    source_url = canonical_hot_url(platform, row.get("url") or "")
+    title = row.get("title") or ""
+    if not source_url:
+        return {"status": "no_body", "content": "", "chars": 0,
+                "reason": "条目没有可打开的链接", "final_url": "", "source_url": "",
+                "content_kind": "none", "platform": platform}
+    try:
+        from .platforms import fetch_rendered, platform_for_url, PLATFORMS
+        pid = platform_for_url(source_url) or platform
+        # 百度、头条、知乎、B站公开页允许无登录渲染；微博/抖音仍按登录态处理
+        allow_guest = pid in ("toutiao", "baidu", "zhihu", "bilibili")
+        res = fetch_rendered(source_url, pid, data_dir, allow_guest=allow_guest)
+        status = res.get("status") or "fail"
+        content = (res.get("content") or "").strip()[:ARTICLE_MAX_CHARS]
+        content = normalize_paragraphs(content)
+        kind = hot_content_kind(pid, source_url)
+        final_url = res.get("final_url") or source_url
+        # 今日头条热榜先落到话题页；优先顺着“事件详情”里的第一篇头条号文章再读一次全文
+        article_link = (res.get("article_link") or "").strip()
+        if pid == "toutiao" and status == "ok" and "/article/" in article_link:
+            try:
+                art = fetch_rendered(article_link, pid, data_dir, allow_guest=True)
+                if (art.get("status") == "ok" and
+                        len((art.get("content") or "").strip()) >= 60):
+                    res = art
+                    status = "ok"
+                    content = normalize_paragraphs((art.get("content") or "").strip()[:ARTICLE_MAX_CHARS])
+                    kind = "article"
+                    final_url = art.get("final_url") or article_link
+            except Exception:
+                pass
+        if status == "ok" and len(content) >= 60:
+            return {"status": "ok", "content": content, "chars": len(content),
+                    "reason": "", "final_url": final_url,
+                    "source_url": source_url, "content_kind": kind, "platform": pid,
+                    "title": res.get("title") or title}
+        if status in ("need_login", "blocked"):
+            return {"status": status, "content": "", "chars": 0,
+                    "reason": res.get("reason") or ("需要登录" if status == "need_login" else "平台风控"),
+                    "final_url": res.get("final_url") or source_url,
+                    "source_url": source_url, "content_kind": "none", "platform": pid}
+        # 渲染成功但页面没有可读长文：视频/图集/空壳，按“无正文”记，不写空内容
+        reason = res.get("reason") or (
+            "页面里没有可读长文（可能是视频、图集或需在平台内打开）"
+            if status in ("ok", "empty") else "页面没有返回可识别正文")
+        no_body = status in ("ok", "empty") or "视频" in reason or "图集" in reason
+        return {"status": "no_body" if no_body else "fail", "content": "", "chars": 0,
+                "reason": reason[:200], "final_url": res.get("final_url") or source_url,
+                "source_url": source_url, "content_kind": "none", "platform": pid}
+    except Exception as e:
+        return {"status": "fail", "content": "", "chars": 0,
+                "reason": "渲染或抓取热搜正文时出错：%s: %s" % (type(e).__name__, str(e)[:100]),
+                "final_url": source_url, "source_url": source_url, "content_kind": "none",
+                "platform": platform}
+
+
 def _anchor_map(rows: list[dict], amap: dict) -> dict:
     """按列表顺序给有正文的条目编号，Markdown 与正文 HTML 共用这套锚点 #aN。"""
     out, n = {}, 0
@@ -894,10 +1062,10 @@ def _anchor_map(rows: list[dict], amap: dict) -> dict:
         url = r.get("url") or ""
         if not url:
             continue
-        c = amap.get(article_key(url)) or {}
+        c = amap.get(row_article_key(r)) or {}
         if c.get("status") == "ok" and (c.get("content") or ""):
             n += 1
-            out[article_key(url)] = n
+            out[row_article_key(r)] = n
     return out
 
 
@@ -914,7 +1082,8 @@ def render_news_doc(day: str, rows: list[dict], ai: dict, stats: dict, generated
              stats.get("cctv", 0), stats.get("hot", 0)),
          "> 来源：央视网（%s）；%s" % (" / ".join(cctv_cols[c] for c in cols) or "未采集",
                                      " / ".join(hot_names[h] for h in hots) or "未采集"),
-         "> 程序自动采集整理；央视稿件正文已抓取存到本机，界面里点条目标题即可看全文。"
+         "> 程序自动采集整理；央视稿件与可获取的热搜正文已抓取存到本机，界面里点条目标题即可看全文。"
+         "需登录或无长正文的热搜会在界面标注原因。"
          "AI 总结由 DeepSeek 生成，仅归纳事实，不构成投资建议。"]
     if art_name and anchors:
         L.append("> 全文文件 `%s`（共 %d 篇，条目后的「正文 #aN」就是该文件里的第 N 篇）。"
@@ -935,7 +1104,7 @@ def render_news_doc(day: str, rows: list[dict], ai: dict, stats: dict, generated
                                  "（%s）" % hhmm if hhmm else "")
             if r.get("summary"):
                 line += " — %s" % r["summary"]
-            an = anchors.get(article_key(r.get("url") or ""))
+            an = anchors.get(row_article_key(r))
             if art_name and an:
                 line += " ｜ 正文 #a%d" % an
             L.append(line)
@@ -1007,7 +1176,7 @@ def render_mil_doc(day: str, rows: list[dict], ai: dict, stats: dict, generated_
                                      "（%s）" % stamp if stamp else "")
                 if r.get("summary"):
                     line += " — %s" % r["summary"][:120]
-                an = anchors.get(article_key(r.get("url") or ""))
+                an = anchors.get(row_article_key(r))
                 if art_name and an:
                     line += " ｜ 正文 #a%d" % an
                 L.append(line)
@@ -1070,7 +1239,7 @@ def render_brief_doc(day: str, rows: list[dict], ai: dict, generated_at: str,
             i, _link(r.get("title"), r.get("url") or ""), r.get("source") or "—",
             " · %s" % pub if pub else "",
             " — %s" % r["summary"] if r.get("summary") else "")
-        an = anchors.get(article_key(r.get("url") or ""))
+        an = anchors.get(row_article_key(r))
         if art_name and an:
             line += " ｜ 正文 #a%d" % an
         L.append(line)
@@ -1138,7 +1307,7 @@ def render_stock_doc(day: str, rows: list[dict], ai: dict, generated_at: str,
             i, _link(r.get("title"), r.get("url") or ""), r.get("source") or "—",
             " · %s" % pub if pub else "",
             " — %s" % r["summary"] if r.get("summary") else "")
-        an = anchors.get(article_key(r.get("url") or ""))
+        an = anchors.get(row_article_key(r))
         if art_name and an:
             line += " ｜ 正文 #a%d" % an
         L.append(line)
@@ -1413,46 +1582,103 @@ class DailyService:
         return os.path.join(p, "%s.%s.html" % (day, ART_NAME))
 
     def _article_rows(self, kind: str, rows: list[dict]) -> list[dict]:
-        """哪些条目值得抓正文：新闻只抓央视稿件；资讯抓财经要闻；热搜是搜索页，不抓。"""
+        """哪些条目值得抓正文：央视稿件 + 已启用的热搜条目；资讯抓财经要闻。"""
         if kind == "news":
-            return [r for r in rows if (r.get("src") or "").startswith("cctv_") and r.get("url")]
+            out = [r for r in rows if (r.get("src") or "").startswith("cctv_") and r.get("url")]
+            sec = self.cfg.get().get("daily") or {}
+            if sec.get("hot_body_enabled", True):
+                out += [r for r in rows if is_hot_src(r.get("src")) and r.get("url")]
+            return out
         return [r for r in rows if r.get("url")]
 
     def collect_contents(self, kind: str, rows: list[dict], limit: int | None = None) -> dict:
         """并发抓正文写进本机缓存；已抓过的直接复用，当天失败过的不反复重试。"""
         cand = self._article_rows(kind, rows)
         limit = int(limit or ARTICLE_RUN_LIMIT)
-        keys = [article_key(r["url"]) for r in cand]
+        if kind == "news":
+            # 央视和热搜分开限额，避免央视先占满额度导致热搜正文永远抓不到
+            cctv = [r for r in cand if str(r.get("src") or "").startswith("cctv_")][:limit]
+            hot = [r for r in cand if is_hot_src(r.get("src"))][:HOT_BODY_RUN_LIMIT]
+            cand = cctv + hot
+        else:
+            cand = cand[:limit]
+        keys = [row_article_key(r) for r in cand]
         cached = self.db.article_many(keys)
         todo, today_s = [], now_bj().strftime("%Y-%m-%d")
         for r, k in zip(cand, keys):
             hit = cached.get(k) or {}
-            if hit.get("status") in ("ok", "skip"):
+            is_hot = is_hot_src(r.get("src"))
+            st = hit.get("status") or ""
+            same_day = (hit.get("fetched_at") or "")[:10] == today_s
+            if st == "ok":
                 continue
-            if (hit.get("fetched_at") or "")[:10] == today_s:
-                continue
-            todo.append((k, r))
-        todo = todo[:limit]
-        stat = {"ok": 0, "skip": 0, "fail": 0, "fetched": 0}
+            if is_hot:
+                # 旧版本把热搜统一标成 skip：升级后允许重新抓一次，判断是否有正文
+                if st in ("no_body", "need_login", "blocked") and same_day:
+                    continue
+                if st == "fail" and same_day and int(hit.get("retry_count") or 0) >= 1:
+                    continue
+            else:
+                if st in ("ok", "skip"):
+                    continue
+                if same_day:
+                    continue
+            todo.append((k, r, hit))
+
+        stat = {"ok": 0, "skip": 0, "no_body": 0, "need_login": 0, "blocked": 0, "fail": 0,
+                "fetched": 0}
         if todo:
-            with ThreadPoolExecutor(max_workers=ARTICLE_WORKERS) as ex:
-                futs = {ex.submit(fetch_article, r["url"]): (k, r) for k, r in todo}
+            workers = HOT_ARTICLE_WORKERS if kind == "news" else ARTICLE_WORKERS
+            data_dir = os.path.dirname(os.path.abspath(self.db.path))
+
+            def _run_one(item):
+                k, r, hit = item
+                try:
+                    if is_hot_src(r.get("src")):
+                        res = fetch_hot_article(r, data_dir)
+                    else:
+                        res = fetch_article(r["url"], ARTICLE_TIMEOUT, data_dir)
+                except Exception as e:  # 单篇失败不影响整天
+                    res = {"status": "fail", "content": "", "chars": 0,
+                           "reason": "%s: %s" % (type(e).__name__, str(e)[:80])}
+                return k, r, hit, res
+
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                futs = {ex.submit(_run_one, item): item for item in todo}
                 for f in as_completed(futs):
-                    k, r = futs[f]
-                    try:
-                        res = f.result()
-                    except Exception as e:  # 单篇失败不影响整天
-                        res = {"status": "fail", "content": "", "chars": 0, "reason": str(e)[:60]}
-                    self.db.article_save({"key": k, "url": r["url"], "title": r.get("title"),
-                                          "content": res.get("content") or "",
-                                          "chars": res.get("chars") or 0,
-                                          "status": res.get("status") or "fail"})
-                    stat[res.get("status") if res.get("status") in stat else "fail"] += 1
+                    k, r, hit, res = f.result()
+                    is_hot = is_hot_src(r.get("src"))
+                    content = res.get("content") or ""
+                    content_html = res.get("content_html") or text_to_html(content)
+                    retry = int((hit or {}).get("retry_count") or 0)
+                    if res.get("status") in ("fail", "blocked"):
+                        retry += 1
+                    self.db.article_save({
+                        "key": k, "url": r.get("url") or "", "title": res.get("title") or r.get("title"),
+                        "content": content, "chars": res.get("chars") or len(content),
+                        "status": res.get("status") or "fail",
+                        "platform": res.get("platform") or (r.get("src") if is_hot else ""),
+                        "item_title": r.get("title") if is_hot else "",
+                        "source_url": res.get("source_url") or
+                                     (canonical_hot_url(r.get("src"), r.get("url")) if is_hot else ""),
+                        "final_url": res.get("final_url") or "",
+                        "content_kind": res.get("content_kind") or ("article" if not is_hot else "none"),
+                        "content_html": content_html,
+                        "reason": res.get("reason") or "",
+                        "published_at_bj": r.get("published_at_bj") or "",
+                        "retry_count": retry if is_hot else 0,
+                    })
+                    st = res.get("status") if res.get("status") in stat else "fail"
+                    stat[st] += 1
                     stat["fetched"] += 1
         amap = self.db.article_many(keys)
         stat["total"] = len(cand)
         stat["with_content"] = len([k for k in keys
                                     if (amap.get(k) or {}).get("status") == "ok"])
+        stat["hot_total"] = len([r for r in cand if is_hot_src(r.get("src"))])
+        stat["hot_with_content"] = len([k for k, r in zip(keys, cand)
+                                        if is_hot_src(r.get("src")) and
+                                        (amap.get(k) or {}).get("status") == "ok"])
         stat["map"] = amap
         return stat
 
@@ -1476,75 +1702,120 @@ class DailyService:
         parts.append('<div class="meta">本机自动抓取留存，仅供个人查阅；原文版权归原媒体所有。</div>')
         parts.append('<div class="idx">')
         for r in rows:
-            an = anchors.get(article_key(r.get("url") or ""))
+            an = anchors.get(row_article_key(r))
             if an:
                 parts.append('<a href="#a%d">%d. %s</a>' % (an, an, esc(r.get("title") or "")))
         parts.append("</div>")
         for r in rows:
-            an = anchors.get(article_key(r.get("url") or ""))
+            an = anchors.get(row_article_key(r))
             if not an:
                 continue
-            c = amap.get(article_key(r["url"])) or {}
+            c = amap.get(row_article_key(r)) or {}
             pub = (r.get("published_at_bj") or "").replace("T", " ")[:16]
-            parts.append('<article id="a%d"><h2>%d. %s</h2><div class="meta">%s%s ｜ '
-                         '<a href="%s" target="_blank" rel="noopener">打开原文</a></div>' % (
+            hot = (" · 热搜第 %s 位" % r.get("rank")) if is_hot_src(r.get("src")) else ""
+            heat = ""
+            if is_hot_src(r.get("src")) and r.get("hot_value"):
+                heat = " · 热度 %s" % r.get("hot_value")
+            furl = c.get("final_url") or ""
+            source_url = c.get("source_url") or r.get("url") or ""
+            kind_cn = {"article": "文章正文", "topic": "话题聚合", "question": "问答正文",
+                       "search_summary": "搜索摘要", "video_summary": "视频摘要"}.get(
+                           c.get("content_kind") or "", "正文")
+            meta_extra = " ｜ %s%s%s" % (kind_cn, hot, heat)
+            parts.append('<article id="a%d"><h2>%d. %s</h2><div class="meta">%s%s%s ｜ '
+                         '<a href="%s" target="_blank" rel="noopener">打开原文</a>%s</div>' % (
                              an, an, esc(r.get("title") or ""),
                              esc(r.get("src_name") or r.get("source") or "—"),
-                             " · " + esc(pub) if pub else "", esc(r.get("url") or "")))
-            for p in (c.get("content") or "").split("\n\n"):
-                if p.strip():
-                    parts.append("<p>%s</p>" % esc(p.strip()))
+                             " · " + esc(pub) if pub else "", esc(meta_extra),
+                             esc(source_url),
+                             (" ｜ 最终页 %s" % esc(furl)) if furl and furl != source_url else ""))
+            body_html = (c.get("content_html") or "").strip()
+            if body_html.startswith("<p>"):
+                parts.append(body_html)
+            else:
+                for p in (c.get("content") or "").split("\n\n"):
+                    if p.strip():
+                        parts.append("<p>%s</p>" % esc(p.strip()))
             parts.append("</article>")
         parts.append("</body></html>")
         path = self.article_path(kind, day)
         self._write(path, "\n".join(parts))
         return {"path": path, "count": len(anchors)}
 
-    def article_detail(self, key: str, url: str = "", title: str = "") -> dict:
+    def article_detail(self, key: str, url: str = "", title: str = "",
+                       platform: str = "", force: bool = False) -> dict:
         """读一条本机正文；没存过或上次失败时按需现抓一次并落库。"""
         data_dir = os.path.dirname(os.path.abspath(self.db.path))
         hit = self.db.article_get(key) if key else None
         hit_url = (hit or {}).get("url") or url
-        try:
-            from .platforms import platform_for_url
-            plat_hit = platform_for_url(hit_url)
-        except Exception:
-            plat_hit = ""
-        # 旧版本把五个平台的热搜页统一标成 skip；升级后要允许这些条目重新走登录态抓取
-        retry_skip = bool(hit and plat_hit and hit.get("status") == "skip")
-        if (not hit or hit.get("status") not in ("ok", "skip") or retry_skip) and url:
+        pid = platform or (hit or {}).get("platform") or ""
+        if not pid:
             try:
-                res = fetch_article(url, data_dir=data_dir)
+                from .platforms import platform_for_url
+                pid = platform_for_url(hit_url)
+            except Exception:
+                pid = ""
+        is_hot = is_hot_src(pid) or is_hot_src((hit or {}).get("platform") or "")
+        retry_skip = bool(hit and pid and hit.get("status") == "skip")
+        need_fetch = (not hit or hit.get("status") not in ("ok", "skip") or retry_skip or force)
+        if need_fetch and url:
+            try:
+                if is_hot:
+                    res = fetch_hot_article({"src": pid or (hit or {}).get("platform") or "",
+                                             "title": title or (hit or {}).get("item_title") or "",
+                                             "url": hit_url}, data_dir=data_dir)
+                else:
+                    res = fetch_article(url, data_dir=data_dir)
             except Exception as e:  # 现抓出错也不能把已存好的正文覆盖掉
                 res = {"status": "fail", "content": "", "chars": 0, "reason": str(e)[:80]}
-            self.db.article_save({"key": key, "url": url, "title": title,
-                                  "content": res.get("content") or "",
-                                  "chars": res.get("chars") or 0, "status": res.get("status")})
+            content = res.get("content") or ""
+            self.db.article_save({
+                "key": key, "url": hit_url, "title": res.get("title") or title,
+                "content": content, "chars": res.get("chars") or len(content),
+                "status": res.get("status") or "fail",
+                "platform": res.get("platform") or (pid if is_hot else ""),
+                "item_title": title if is_hot else "",
+                "source_url": res.get("source_url") or
+                             (canonical_hot_url(pid, hit_url) if is_hot else ""),
+                "final_url": res.get("final_url") or "",
+                "content_kind": res.get("content_kind") or ("article" if not is_hot else "none"),
+                "content_html": res.get("content_html") or text_to_html(content),
+                "reason": res.get("reason") or "",
+                "retry_count": int((hit or {}).get("retry_count") or 0) + 1 if is_hot else 0,
+            })
             hit = self.db.article_get(key)
         if not hit:
             return {"ok": False, "message": "这条还没有保存正文"}
         good = hit.get("status") == "ok" and bool(hit.get("content"))
-        need_login = hit.get("status") == "need_login"
+        status = hit.get("status") or "fail"
+        platform_name = ""
         try:
-            from .platforms import platform_for_url, PLATFORMS
-            pid = platform_for_url(hit.get("url") or url)
-            platform = PLATFORMS.get(pid) if pid else None
+            from .platforms import PLATFORMS
+            platform_name = (PLATFORMS.get(pid) or {}).get("name") or ""
         except Exception:
-            pid, platform = "", None
-        if need_login and platform:
-            message = "需要先登录%s，登录后再点一次标题即可读取" % platform["name"]
-        elif need_login:
-            message = "该来源需要登录后才能读取正文"
+            pass
+        reason = hit.get("reason") or ""
+        if status == "need_login":
+            message = ("需要先登录%s，登录后再点一次标题即可读取" % platform_name) if platform_name \
+                else "该来源需要登录后才能读取正文"
+        elif status == "blocked":
+            message = "平台返回登录/验证码或风控页，暂时抓不到正文%s" % (("：" + reason) if reason else "")
+        elif status == "no_body":
+            message = "该条是话题/搜索/视频页，没有可保存的长正文，可点「打开原文」%s" % \
+                      (("：" + reason) if reason else "")
+        elif status == "fail":
+            message = "这篇没抓到正文，可点「打开原文」%s" % (("：" + reason) if reason else "")
+        elif status == "skip":
+            message = "该来源给的是搜索页或需登录，抓不到正文，可点「打开原文」"
         else:
-            message = "" if good else ("该来源给的是搜索页或需登录，抓不到正文，可点「打开原文」" if
-                                       hit.get("status") == "skip" else
-                                       "这篇没抓到正文（页面可能是视频或需要跳转），可点「打开原文」")
+            message = "" if good else "这篇没抓到正文（页面可能是视频或需要跳转），可点「打开原文」"
         return {"ok": True, "key": key, "title": hit.get("title") or title,
-                "url": hit.get("url") or url, "status": hit.get("status") or "fail",
+                "url": hit.get("url") or url, "source_url": hit.get("source_url") or "",
+                "final_url": hit.get("final_url") or "", "status": status,
                 "chars": int(hit.get("chars") or 0), "content": hit.get("content") or "",
-                "fetched_at": hit.get("fetched_at"), "platform": pid,
-                "platform_name": (platform or {}).get("name") or "",
-                "message": message}
+                "content_kind": hit.get("content_kind") or "",
+                "reason": reason, "fetched_at": hit.get("fetched_at"), "platform": pid,
+                "platform_name": platform_name, "message": message}
 
     # ---------- 每日文档 ----------
     def run_day(self, kind: str, trigger: str = "manual", force: bool = False,
@@ -1635,6 +1906,18 @@ class DailyService:
                     status["article"] = "正文本地保存 %d/%d 篇%s" % (
                         art.get("with_content", 0), art.get("total", 0),
                         "" if not art_file.get("path") else "：" + os.path.basename(art_file["path"]))
+                    if kind == "news" and art.get("hot_total"):
+                        status["hot_article"] = "热搜正文 %d/%d 篇" % (
+                            art.get("hot_with_content", 0), art.get("hot_total", 0))
+                        amap = art.get("map") or {}
+                        for h in HOT_SOURCES:
+                            part = [r for r in rows if r.get("src") == h["id"]]
+                            if not part:
+                                continue
+                            ok_n = len([r for r in part
+                                        if (amap.get(row_article_key(r)) or {}).get("status") == "ok"])
+                            base = status.get(h["id"]) or ("%s：ok（%d 条）" % (h["name"], len(part)))
+                            status[h["id"]] = base + "；正文 %d/%d" % (ok_n, len(part))
                 except Exception as e:
                     status["article"] = "正文抓取异常：%s" % str(e)[:100]
                 ai = self._ai_day(kind, day, rows, sec, force, sig)
@@ -2402,15 +2685,21 @@ class DailyService:
         else:
             rows = self.db.news_of_day(today, max(1, min(200, int(sec.get("max_items") or 40))))
         # 每条挂上正文缓存状态，界面据此决定点标题是看本机全文还是提示打开原文
-        keys = [article_key(r.get("url") or "") for r in rows if r.get("url")]
+        keys = [row_article_key(r) for r in rows if r.get("url")]
         amap = self.db.article_many(keys)
         for r in rows:
-            k = article_key(r.get("url") or "") if r.get("url") else ""
+            k = row_article_key(r) if r.get("url") else ""
             c = amap.get(k) or {}
             r["akey"] = k
             r["art_status"] = c.get("status") or ""
+            r["art_kind"] = c.get("content_kind") or ""
+            r["art_reason"] = c.get("reason") or ""
+            r["art_platform"] = c.get("platform") or ""
+            r["art_source_url"] = c.get("source_url") or ""
             r["has_content"] = bool(c.get("status") == "ok" and (c.get("content") or ""))
         art_path = self.article_path(kind, today)
+        hot_rows = [r for r in rows if is_hot_src(r.get("src"))]
+        hot_ok = [r for r in hot_rows if r.get("has_content")]
         doc = self.db.one("SELECT * FROM daily_doc WHERE day=? AND kind=?", (today, kind))
         docs = self.db.daily_docs(kind, None, None, 60)
         digests = self.db.recent_digests(kind, 12)
@@ -2429,6 +2718,7 @@ class DailyService:
                 "today": today, "today_doc": doc, "items": rows,
                 "article": {"with_content": len([r for r in rows if r.get("has_content")]),
                             "total": len(keys), "path": art_path,
+                            "hot_total": len(hot_rows), "hot_with_content": len(hot_ok),
                             "exists": os.path.isfile(art_path)},
                 "docs": [{"day": d["day"], "path": d["path"], "ai_available": bool(d["ai_available"]),
                           "generated_at": d["generated_at"],

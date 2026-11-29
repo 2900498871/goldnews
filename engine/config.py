@@ -151,9 +151,9 @@ def _build_default_config() -> dict:
         # 每日新闻：央视新闻 + 互联网热搜 → AI 总结 → 每日文档 → 周期汇总邮件
         "daily": dict(_digest_defaults("20:30"),
                       cctv_enabled=True, cctv_max_items=20,
-                      hot_enabled=True, hot_max_items=10,
+                      hot_enabled=True, hot_max_items=10, hot_body_enabled=True,
                       hot_sources={"weibo": True, "baidu": True, "douyin": True,
-                                   "bilibili": True, "zhihu": True}),
+                                   "bilibili": True, "zhihu": True, "toutiao": True}),
         # 每日资讯（已更名每日黄金）：本端已采集的财经要闻 → 每日文档 → 周期汇总邮件
         "brief": dict(_digest_defaults("21:10"), max_items=40),
         # 每日股市：股市资讯（独立采集、独立入库）→ 每日文档 → 周期汇总邮件
@@ -339,6 +339,8 @@ def _validate(cfg: dict):
                 raise ConfigError("%s的 %s 必须为 %d–%d 的整数" % (name, field, lo, hi))
         if not isinstance(sec.get("hot_sources", {}), dict):
             raise ConfigError("热搜平台开关配置必须是键值对")
+        if "hot_body_enabled" in sec and not isinstance(sec["hot_body_enabled"], bool):
+            raise ConfigError("%s的 hot_body_enabled 必须是 true/false" % name)
     all_sec = cfg.get("daily_all")
     if all_sec is not None:
         _validate_digest_section("每日综合", all_sec)

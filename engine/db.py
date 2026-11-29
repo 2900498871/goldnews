@@ -11,7 +11,7 @@ from datetime import timedelta
 
 from .util import iso_bj, now_bj, short_hash
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS instance_meta (
@@ -102,7 +102,9 @@ CREATE TABLE IF NOT EXISTS daily_doc (
 CREATE INDEX IF NOT EXISTS idx_daily_doc_day ON daily_doc(kind, day);
 CREATE INDEX IF NOT EXISTS idx_daily_item_title ON daily_item(kind, day, title);
 CREATE TABLE IF NOT EXISTS article_cache (
-  key TEXT PRIMARY KEY, url TEXT, title TEXT, content TEXT, chars INTEGER, status TEXT, fetched_at TEXT
+  key TEXT PRIMARY KEY, url TEXT, title TEXT, content TEXT, chars INTEGER, status TEXT, fetched_at TEXT,
+  platform TEXT, item_title TEXT, source_url TEXT, final_url TEXT, content_kind TEXT,
+  content_html TEXT, reason TEXT, published_at_bj TEXT, retry_count INTEGER DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS digest_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, period TEXT, start_date TEXT, end_date TEXT,
@@ -227,6 +229,15 @@ class DB:
             c.execute("ALTER TABLE price_tick ADD COLUMN role TEXT")
         if "is_alternate" not in cols:
             c.execute("ALTER TABLE price_tick ADD COLUMN is_alternate INTEGER DEFAULT 0")
+        # 热搜正文缓存新增字段：旧库补列，不重建、不清空
+        acols = {r[1] for r in c.execute("PRAGMA table_info(article_cache)").fetchall()}
+        for name, ddl in (
+                ("platform", "TEXT"), ("item_title", "TEXT"), ("source_url", "TEXT"),
+                ("final_url", "TEXT"), ("content_kind", "TEXT"), ("content_html", "TEXT"),
+                ("reason", "TEXT"), ("published_at_bj", "TEXT"),
+                ("retry_count", "INTEGER DEFAULT 0")):
+            if name not in acols:
+                c.execute("ALTER TABLE article_cache ADD COLUMN %s %s" % (name, ddl))
         # 老库里同一口径多源并列的行没有标记，按 raw_json 里的 alternate 字段回填
         c.execute("UPDATE price_tick SET is_alternate=1 WHERE is_alternate=0 "
                   "AND raw_json LIKE '%\"alternate\": true%'")
@@ -573,12 +584,23 @@ class DB:
         return out
 
     def article_save(self, d: dict):
-        self.run("INSERT INTO article_cache(key,url,title,content,chars,status,fetched_at) "
-                 "VALUES(?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET url=excluded.url,"
-                 "title=excluded.title,content=excluded.content,chars=excluded.chars,"
-                 "status=excluded.status,fetched_at=excluded.fetched_at",
+        self.run("INSERT INTO article_cache(key,url,title,content,chars,status,fetched_at,"
+                 "platform,item_title,source_url,final_url,content_kind,content_html,reason,"
+                 "published_at_bj,retry_count) "
+                 "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET "
+                 "url=excluded.url,title=excluded.title,content=excluded.content,chars=excluded.chars,"
+                 "status=excluded.status,fetched_at=excluded.fetched_at,platform=excluded.platform,"
+                 "item_title=excluded.item_title,source_url=excluded.source_url,"
+                 "final_url=excluded.final_url,content_kind=excluded.content_kind,"
+                 "content_html=excluded.content_html,reason=excluded.reason,"
+                 "published_at_bj=excluded.published_at_bj,retry_count=excluded.retry_count",
                  (d["key"], d.get("url") or "", (d.get("title") or "")[:240], d.get("content") or "",
-                  int(d.get("chars") or 0), d.get("status") or "", iso_bj()))
+                  int(d.get("chars") or 0), d.get("status") or "", iso_bj(),
+                  d.get("platform") or "", (d.get("item_title") or "")[:240],
+                  d.get("source_url") or "", d.get("final_url") or "",
+                  d.get("content_kind") or "", d.get("content_html") or "",
+                  (d.get("reason") or "")[:300], d.get("published_at_bj") or "",
+                  int(d.get("retry_count") or 0)))
 
     def upsert_daily_doc(self, d: dict):
         self.run("INSERT INTO daily_doc(day,kind,path,ai_available,ai_reason,summary_md,counts_json,generated_at) "

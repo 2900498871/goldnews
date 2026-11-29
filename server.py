@@ -578,7 +578,8 @@ def make_handler(inst: Instance):
                     # 列表点标题：读本机正文；没存过就按需现抓一次
                     return _json(self, inst.daily.article_detail(
                         (q.get("key") or [""])[0], (q.get("url") or [""])[0],
-                        (q.get("title") or [""])[0]))
+                        (q.get("title") or [""])[0], (q.get("platform") or [""])[0],
+                        (q.get("force") or ["0"])[0] in ("1", "true", "yes")))
                 if p == "/api/platforms/status":
                     from engine.platforms import status as platform_status
                     return _json(self, platform_status(inst.data_dir, inst.cfg.get()))

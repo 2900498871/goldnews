@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 
@@ -147,7 +148,9 @@ PLATFORMS = {
         "logout_url": "https://www.toutiao.com/",
         "auth_cookies": ("sessionid", "sid_tt", "sid_guard"),
         "hosts": ("toutiao.com",),
-        "selectors": [".article-content", ".article", "main", "article"],
+        "selectors": [".article-content", ".topic-blocks-wrapper", ".detail-container",
+                      ".article", "main", "article"],
+        "article_link_selector": ".feed-card-article-wrapper a[href*='/article/']",
         "login_hint": "登录完成后关闭本窗口即可保存登录状态",
         "logout_hint": "请在网页右上角头像菜单里退出登录，检测到退出后会自动关闭",
     },
@@ -1470,7 +1473,7 @@ def mark_expired(data_dir: str, platform: str) -> None:
             _save(data_dir, d)
 
 
-def _render_page(url: str, selectors: list) -> dict:
+def _render_page(url: str, selectors: list, link_selector: str = "") -> dict:
     """用最小化后隐藏的 WebView2 加载页面并抽取文字。每次用完销毁，避免残留窗口。"""
     if not _webview_ready():
         return {"status": "fail", "content": "", "reason": "当前版本没有 WebView2"}
@@ -1510,10 +1513,18 @@ def _render_page(url: str, selectors: list) -> dict:
                 final_url = window.get_current_url() or ""
             except Exception:
                 pass
+            link = ""
+            if link_selector:
+                try:
+                    link = window.evaluate_js(
+                        "(function(){var a=document.querySelector(%s);"
+                        "return a ? (a.href || '') : '';})()" % json.dumps(link_selector))
+                except Exception:
+                    link = ""
             txt = (res or {}).get("text") if isinstance(res, dict) else ""
             return {"status": "ok" if txt else "empty", "content": txt or "",
                     "chars": len(txt or ""), "title": (res or {}).get("title") if isinstance(res, dict) else "",
-                    "final_url": final_url}
+                    "final_url": final_url, "link": link or ""}
         except Exception as e:
             return {"status": "fail", "content": "", "reason": "%s: %s" % (type(e).__name__, str(e)[:120])}
         finally:
@@ -1524,16 +1535,23 @@ def _render_page(url: str, selectors: list) -> dict:
                     pass
 
 
-def fetch_rendered(url: str, platform: str, data_dir: str) -> dict:
-    """带登录态读取一篇热搜相关内容；返回 daily.fetch_article 同结构。"""
+def fetch_rendered(url: str, platform: str, data_dir: str, allow_guest: bool = False) -> dict:
+    """带登录态读取一篇热搜相关内容；返回 daily.fetch_article 同结构。
+
+    allow_guest=True 时，未登录也先用 WebView 渲染公开页；如果被踢到登录页，
+    再返回 need_login，不把登录页文字当正文。
+    """
     conf = PLATFORMS.get(platform)
     if not conf:
         return {"status": "skip", "content": "", "chars": 0, "reason": "未知平台"}
-    if not is_logged_in(data_dir, platform):
+    logged = is_logged_in(data_dir, platform)
+    if not logged and not allow_guest:
         return {"status": "need_login", "content": "", "chars": 0, "platform": platform,
                 "reason": "需要先登录%s" % conf["name"]}
-    res = _render_page(url, conf["selectors"])
+    res = _render_page(url, conf["selectors"], conf.get("article_link_selector") or "")
     final_url = (res.get("final_url") or "").strip()
+    title = (res.get("title") or "").strip()
+    content = res.get("content") or ""
     # 只看域名和路径判断是否被踢到登录页，避免搜索词/文章标题里带 login 被误判
     try:
         from urllib.parse import urlsplit
@@ -1545,14 +1563,22 @@ def fetch_rendered(url: str, platform: str, data_dir: str) -> dict:
                   or path.startswith("/sign-up"))
     except Exception:
         kicked = False
-    if kicked:
-        mark_expired(data_dir, platform)
+    login_title = bool(re.search(r"(?i)登录|注册|验证码|安全验证|sign\s*in|log\s*in", title))
+    if kicked or (not logged and login_title):
+        if logged:
+            mark_expired(data_dir, platform)
         return {"status": "need_login", "content": "", "chars": 0, "platform": platform,
-                "reason": "%s登录已失效，请重新登录" % conf["name"]}
+                "final_url": final_url, "title": title,
+                "reason": ("%s登录已失效，请重新登录" % conf["name"]) if logged
+                else ("%s需要登录后才能读取" % conf["name"])}
     if res.get("status") == "ok" and (res.get("chars") or 0) >= 60:
-        return {"status": "ok", "content": res.get("content") or "",
-                "chars": res.get("chars") or 0, "reason": ""}
+        return {"status": "ok", "content": content,
+                "chars": res.get("chars") or 0, "reason": "",
+                "platform": platform, "final_url": final_url, "title": title,
+                "article_link": res.get("link") or ""}
     return {"status": "fail", "content": "", "chars": 0, "platform": platform,
+            "final_url": final_url, "title": title,
+            "article_link": res.get("link") or "",
             "reason": res.get("reason") or "页面里没识别出正文，可能需要在平台里打开"}
 
 

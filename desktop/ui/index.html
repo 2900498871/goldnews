@@ -900,6 +900,8 @@
             <div class="inline">每个栏目最多 <input id="f_dn_cctv_max" type="number" value="20" min="5" max="100" class="mini"> 条</div>
             <label>采集互联网热搜 <button class="sw on" id="f_dn_hot" onclick="tog(this)"><i></i></button></label>
             <div class="inline">每个平台取前 <input id="f_dn_hot_max" type="number" value="10" min="5" max="50" class="mini"> 条</div>
+            <label>抓取热搜正文 <button class="sw on" id="f_dn_hot_body" onclick="tog(this)"><i></i></button></label>
+            <div class="hint">正文存到本机；需登录、视频页或无长正文的条目会标注原因，不写空内容</div>
             <label>热搜平台</label>
             <div class="inline sws">
               <label class="chk"><input type="checkbox" id="f_dn_hs_weibo"> 微博</label>
@@ -907,6 +909,7 @@
               <label class="chk"><input type="checkbox" id="f_dn_hs_douyin"> 抖音</label>
               <label class="chk"><input type="checkbox" id="f_dn_hs_bilibili"> B站</label>
               <label class="chk"><input type="checkbox" id="f_dn_hs_zhihu"> 知乎</label>
+              <label class="chk"><input type="checkbox" id="f_dn_hs_toutiao"> 今日头条</label>
             </div>
             <label>每日黄金当日要闻最多条数</label><input id="f_bf_max" type="number" value="40" min="5" max="200">
             <label>每日股市当日资讯最多条数</label><input id="f_st_max" type="number" value="40" min="5" max="200">
@@ -1186,6 +1189,7 @@
       <span class="hint" id="artMeta"></span>
       <span>
         <button class="btn sm" id="artLogin" style="display:none" onclick="openArticlePlatformLogin()">去登录</button>
+        <button class="btn sm" id="artRetry" style="display:none" onclick="retryArticle()">重新抓取</button>
         <a class="btn sm" id="artOpen" target="_blank" rel="noopener" style="display:none">打开原文</a>
         <button class="btn sm" onclick="openArticleFile()">打开本地正文文件</button>
         <button class="btn sm" onclick="closeArticle()">关闭</button>
@@ -1320,7 +1324,7 @@
 </div></div>
 
 <script>window.__GD_TOKEN__ = "__GD_TOKEN__";</script>
-<script src="/ui/app.js?v=20261129ms9"></script>
+<script src="/ui/app.js?v=20261130news2"></script>
 <script src="/ui/workspace.js?v=20261129ws10"></script>
 <script src="/ui/tools.js?v=20261129tools2"></script>
 <script src="/ui/theme.js?v=20261129theme1"></script>
