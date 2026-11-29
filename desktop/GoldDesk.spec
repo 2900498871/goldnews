@@ -15,7 +15,7 @@ HERE = SPECPATH                       # v2/desktop
 V2 = os.path.dirname(HERE)            # v2
 hidden = collect_submodules("engine") + ["server", "launcher",
     "webview.platforms.winforms", "webview.platforms.edgechromium",
-    "clr_loader", "clr_loader.netfx", "PIL.ImageGrab"]
+    "clr_loader", "clr_loader.netfx", "PIL.ImageGrab", "pypdf"]
 binaries, datas = [], []
 for pkg in ("webview", "pythonnet", "clr_loader", "docx"):
     d, b, h = collect_all(pkg)

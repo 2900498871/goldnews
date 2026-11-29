@@ -38,6 +38,10 @@
     return m ? (m[2] + '-' + m[3] + ' ' + m[4] + ':' + m[5]) : (s || '');
   }
   function weekday(d) { return ['日', '一', '二', '三', '四', '五', '六'][d.getDay()]; }
+  function isEditingText() {
+    var el = document.activeElement;
+    return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+  }
   function mediaUrl(path) {
     if (!path) return '';
     return '/api/media?path=' + encodeURIComponent(path) + '&token=' + encodeURIComponent(token());
@@ -115,10 +119,10 @@
   var WS = {
     prefs: null, ready: false, menuOpen: {}, currentTab: {}, dailyKind: 'news',
     summary: null, state: null, stock: null,
-    calMonth: new Date(), calSelected: '',
+    calMonth: new Date(), calSelected: '', calEvents: null,
     flow: null, flowSel: '', flowView: { x: 0, y: 0, zoom: 1 }, flowHistory: [], flowFuture: [], flowDirty: false, connecting: null,
-    clipPaused: false, fileItems: [], capPath: '',
-    convos: [], convo: 0, aiAbort: null, aiBusy: false,
+    clipPaused: false, fileItems: [], capPath: '', mailDraftId: 0,
+    convos: [], convo: 0, aiAbort: null, aiBusy: false, aiStopped: false,
     games: [], shots: [], gtab: 'entertainment.games'
   };
 
@@ -154,7 +158,10 @@
     if (!WS.prefs) return;
     document.querySelectorAll('.nav').forEach(function (b) {
       var key = b.getAttribute('data-menu-key') || b.getAttribute('data-page');
-      b.hidden = !menuVisible(key);
+      var on = menuVisible(key);
+      b.hidden = !on;
+      // .nav 的 display:flex 会覆盖 [hidden] 的浏览器默认样式，必须显式收起
+      b.style.display = on ? '' : 'none';
     });
     var tag = $('menuPrefsTag');
     if (tag) tag.textContent = enabledMenuCount() + ' / ' + MENUS.length + ' 启用';
@@ -178,7 +185,7 @@
     });
     if (allTabsOff('daily')) {
       // 所有每日页签都关闭时，父菜单隐藏；如果正在每日页，跳走
-      if (document.getElementById('page-daily').className.indexOf('active') >= 0) go('workbench');
+      if (document.getElementById('page-daily').className.indexOf('active') >= 0) go(firstMenu());
     }
     ensureDailyKind();
   }
@@ -417,6 +424,7 @@
         e.preventDefault(); card.classList.add('dragover');
       });
       card.addEventListener('dragleave', function () { card.classList.remove('dragover'); });
+      card.addEventListener('dragend', function () { card.classList.remove('dragover'); });
       card.addEventListener('drop', function (e) {
         if (!grid.classList.contains('editing')) return;
         e.preventDefault(); card.classList.remove('dragover');
@@ -436,15 +444,24 @@
     var order = WS.prefs.cards.order || def.order;
     var hidden = WS.prefs.cards.hidden || [];
     var sizes = WS.prefs.cards.sizes || def.sizes;
+    var depHidden = 0;
     order.forEach(function (key) {
       var card = grid.querySelector('[data-card="' + key + '"]'); if (!card) return;
       card.style.display = hidden.indexOf(key) >= 0 ? 'none' : '';
       var dep = CARD_DEFS[key] && CARD_DEFS[key].dep || [];
       var off = dep.some(function (k) { return !menuVisible(k.split('.')[0]) || (k.indexOf('.') > 0 && !tabOn(k)); });
-      if (off) card.style.display = 'none';
+      if (off) { card.style.display = 'none'; depHidden++; }
+      card.setAttribute('draggable', WS.layoutEditing ? 'true' : 'false');
       card.setAttribute('data-size', String(sizes[key] || 1));
       grid.appendChild(card);
     });
+    var hint = $('wbDepHint');
+    if (!hint) {
+      hint = document.createElement('div'); hint.id = 'wbDepHint'; hint.className = 'wb-dep-hint';
+      grid.insertBefore(hint, grid.firstChild);
+    }
+    hint.style.display = depHidden ? '' : 'none';
+    if (depHidden) hint.innerHTML = '已隐藏 ' + depHidden + ' 张卡片：依赖的菜单或页签已关闭 <button class="btn sm" onclick="Workspace.goTab(\'settings\')">去设置里开启</button>';
     document.querySelectorAll('.wb-card-ops [data-size]').forEach(function (b) {
       b.className = String(sizes[b.closest('.wb-card').getAttribute('data-card')]) === b.getAttribute('data-size') ? 'on' : '';
     });
@@ -477,6 +494,7 @@
       WS.state = rs[1] && rs[1].ok ? rs[1].data : {};
       WS.stock = rs[2] && rs[2].ok ? rs[2].data : null;
       renderBrief(); renderTodos(); renderCalendar(); renderClipboard(); renderFlows(); renderMarket(); renderNews();
+      loadCalEvents();
     }).catch(function (e) {
       toast('工作台加载失败：' + (e.message || e));
     });
@@ -560,8 +578,9 @@
     var d = WS.calMonth, y = d.getFullYear(), m = d.getMonth();
     var first = new Date(y, m, 1), start = new Date(y, m, 1 - first.getDay());
     var events = WS.summary && WS.summary.events || [];
+    var marksEvents = WS.calEvents || [];
     var marks = {};
-    events.forEach(function (e) { var s = String(e.start_at || '').slice(0, 10); marks[s] = (marks[s] || 0) + 1; });
+    marksEvents.forEach(function (e) { var s = String(e.start_at || '').slice(0, 10); marks[s] = (marks[s] || 0) + 1; });
     var cells = '';
     for (var i = 0; i < 42; i++) {
       var cur = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
@@ -578,7 +597,18 @@
       return '<div class="wb-event"><div><b>' + esc(e.title) + '</b><small>' + esc(fmtTime(e.start_at)) + (e.location ? ' · ' + esc(e.location) : '') + '</small></div></div>';
     }).join('');
   }
-  function calShift(n) { WS.calMonth = new Date(WS.calMonth.getFullYear(), WS.calMonth.getMonth() + n, 1); renderCalendar(); }
+  function loadCalEvents() {
+    var d = WS.calMonth, y = d.getFullYear(), m = d.getMonth();
+    var start = y + '-' + pad(m + 1) + '-01';
+    var nd = new Date(y, m + 1, 1);
+    var end = nd.getFullYear() + '-' + pad(nd.getMonth() + 1) + '-01';
+    var key = y + '-' + m;
+    api('/api/events?start=' + encodeURIComponent(start) + '&end=' + encodeURIComponent(end)).then(function (r) {
+      var cur = WS.calMonth.getFullYear() + '-' + WS.calMonth.getMonth();
+      if (r.ok && key === cur) { WS.calEvents = r.data.events || []; renderCalendar(); }
+    });
+  }
+  function calShift(n) { WS.calMonth = new Date(WS.calMonth.getFullYear(), WS.calMonth.getMonth() + n, 1); WS.calEvents = null; renderCalendar(); loadCalEvents(); }
   function addEvent(e) {
     e.preventDefault();
     var title = ($('wbEventTitle').value || '').trim(); if (!title) return;
@@ -724,11 +754,12 @@
   function saveWorkflow(showToast) {
     ensureFlow();
     var body = { id: WS.flow.id || 0, name: WS.flow.name || '未命名工作流', description: WS.flow.description || '', graph: WS.flow.graph };
-    api('/api/workflows', 'POST', body).then(function (r) {
-      if (!r.ok) { toast(r.data.message || '保存失败'); return; }
+    return api('/api/workflows', 'POST', body).then(function (r) {
+      if (!r.ok) { toast(r.data.message || '保存失败'); return false; }
       if (!WS.flow.id) { WS.flow.id = r.data.id; loadWorkflows(); }
       WS.flowDirty = false;
       if (showToast) toast('工作流已保存');
+      return true;
     });
   }
   function scheduleFlowSave() {
@@ -875,15 +906,28 @@
     renderFlow();
   }
   function runWorkflow(mode) {
-    if (!WS.flow || !WS.flow.id) { saveWorkflow(false); toast('请先保存工作流'); return; }
-    var body = {};
-    if (mode === 'selected') { if (!WS.flowSel) { toast('先选中一个节点'); return; } body.node_id = WS.flowSel; }
-    var st = $('wfStatus'); if (st) st.textContent = '运行中…';
-    api('/api/workflows/' + WS.flow.id + '/run', 'POST', body).then(function (r) {
-      renderRunLog(r.data.logs || [], r.data.message || '');
-      if (r.ok) toast('运行完成');
-      else toast(r.data.message || '运行失败');
-    });
+    if (!WS.flow) { toast('先打开或新建工作流'); return; }
+    if (!WS.flow.id) { saveWorkflow(false).then(function (ok) { if (ok) doRun(); }); return; }
+    function doRun() {
+      var body = {};
+      if (mode === 'selected') { if (!WS.flowSel) { toast('先选中一个节点'); return; } body.node_id = WS.flowSel; }
+      var st = $('wfStatus'); if (st) st.textContent = '运行中…';
+      api('/api/workflows/' + WS.flow.id + '/run', 'POST', body).then(function (r) {
+        renderRunLog(r.data.logs || [], r.data.message || '');
+        if (r.ok && r.data.status === 'pending') {
+          if (st) st.textContent = '已暂停：需要人工确认';
+          toast('流程已暂停：需要人工确认');
+        } else if (r.ok) {
+          if (st) st.textContent = '运行完成';
+          toast('运行完成');
+        } else {
+          if (st) st.textContent = '运行失败';
+          toast(r.data.message || '运行失败');
+        }
+      });
+    }
+    if (WS.flowDirty) saveWorkflow(false).then(function (ok) { if (ok) doRun(); });
+    else doRun();
   }
   function renderRunLog(logs, msg) {
     var box = $('wfLog'); if (!box) return;
@@ -948,9 +992,9 @@
     document.addEventListener('keydown', function (e) {
       if (!document.getElementById('page-productivity') || !document.getElementById('page-productivity').classList.contains('active')) return;
       if (!$('page-productivity').querySelector('[data-pane="productivity.workflow"]').classList.contains('active')) return;
-      if (e.key === 'Delete' || e.key === 'Backspace') { if (WS.flowSel && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') { e.preventDefault(); deleteSelected(); } }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
+      if (e.key === 'Delete' || e.key === 'Backspace') { if (WS.flowSel && !isEditingText()) { e.preventDefault(); deleteSelected(); } }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !isEditingText()) { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y' && !isEditingText()) { e.preventDefault(); redo(); }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveWorkflow(true); }
     });
   }
@@ -971,7 +1015,7 @@
     box.innerHTML = '<div class="ws-list">' + items.map(function (it) {
       var txt = it.sensitive && !it._show ? '敏感内容已隐藏（手机号 / 身份证 / 银行卡 / 邮箱）' : (it.content || it.preview || '');
       return '<div class="ws-list-item"><div class="tx"><b>' + esc(it.kind === 'file' ? '文件路径' : '文本') + ' · ' + esc(fmtTime(it.created_at)) + '</b><small>' + esc(String(txt).slice(0, 220)) + '</small><div class="ops" style="margin-top:5px">' +
-        '<button onclick="Workspace.copyText(' + JSON.stringify(it.content || '').replace(/"/g, '&quot;') + ')">复制</button>' +
+        (it.sensitive ? '' : '<button onclick="Workspace.copyText(' + JSON.stringify(it.content || '').replace(/"/g, '&quot;') + ')">复制</button>') +
         (it.sensitive ? '<button onclick="Workspace.revealClip(' + it.id + ',this)">显示</button>' : '') +
         '<button onclick="Workspace.flagClip(' + it.id + ',\'favorite\',' + !it.favorite + ')">' + (it.favorite ? '取消收藏' : '收藏') + '</button>' +
         '<button class="warn" onclick="Workspace.deleteClip(' + it.id + ')">删除</button></div></div></div>';
@@ -984,7 +1028,8 @@
       var it = (r.data.items || []).filter(function (x) { return x.id === id; })[0];
       if (!it) return;
       btn.parentNode.parentNode.querySelector('small').textContent = it.content || '';
-      btn.style.display = 'none';
+      btn.textContent = '复制';
+      btn.onclick = function () { copyText(it.content || ''); };
     });
   }
   function readClipboard() { api('/api/clipboard/read', 'POST', {}).then(function (r) { if (r.ok) { toast('已读取'); loadClipboard(); } else toast(r.data.message || '读取失败'); }); }
@@ -1008,7 +1053,7 @@
     if (!path) return;
     api('/api/capture/ocr', 'POST', { path: path }).then(function (r) {
       if (r.ok) { $('capOcr').value = r.data.text || ''; toast('识别完成'); }
-      else toast(r.data.message || 'OCR 不可用');
+      else { $('capOcr').value = r.data.message || 'OCR 不可用'; toast(r.data.message || 'OCR 不可用'); }
     });
   }
   function previewRename() {
@@ -1040,8 +1085,8 @@
     });
   }
   function saveMailDraft() {
-    var body = { subject: $('mailSubject').value, body: $('mailBody').value, to_addr: $('mailTo').value, cc_addr: $('mailCc').value };
-    api('/api/mail/draft', 'POST', body).then(function (r) { if (r.ok) { toast('草稿已保存'); loadMailDrafts(); } else toast(r.data.message || '保存失败'); });
+    var body = { id: WS.mailDraftId || 0, subject: $('mailSubject').value, body: $('mailBody').value, to_addr: $('mailTo').value, cc_addr: $('mailCc').value };
+    api('/api/mail/draft', 'POST', body).then(function (r) { if (r.ok) { WS.mailDraftId = r.data.id || WS.mailDraftId; toast('草稿已保存'); loadMailDrafts(); } else toast(r.data.message || '保存失败'); });
   }
   function sendMail() {
     var body = { subject: $('mailSubject').value, body: $('mailBody').value, to_addr: $('mailTo').value, cc_addr: $('mailCc').value };
@@ -1061,6 +1106,7 @@
   }
   function editMailDraft(id) { api('/api/mail/drafts').then(function (r) {
     var d = (r.data.drafts || []).filter(function (x) { return x.id === id; })[0]; if (!d) return;
+    WS.mailDraftId = d.id;
     $('mailTo').value = d.to_addr; $('mailCc').value = d.cc_addr; $('mailSubject').value = d.subject; $('mailBody').value = d.body;
   }); }
   function loadMeetings() { api('/api/meetings').then(function (r) {
@@ -1105,7 +1151,7 @@
       var count = $('kbCount'); if (count) count.textContent = docs.length + ' 份文档';
       var box = $('kbDocs'); if (!box) return;
       box.innerHTML = docs.length ? '<div class="ws-list">' + docs.map(function (d) {
-        return '<div class="ws-list-item"><div class="tx"><b>' + esc(d.title) + '</b><small>' + esc(d.collection) + ' · ' + (d.chars || 0) + ' 字 · ' + Math.round((d.size || 0) / 1024) + ' KB · 已索引</small></div><div class="ops"><button class="warn" onclick="Workspace.deleteKnowledge(' + d.id + ')">删除</button></div></div>';
+        return '<div class="ws-list-item"><div class="tx"><b>' + esc(d.title) + '</b><small>' + esc(d.collection) + ' · ' + (d.chars || 0) + ' 字 · ' + (((d.size || 0) < 1024) ? '&lt;1 KB' : Math.round((d.size || 0) / 1024) + ' KB') + ' · 已索引</small></div><div class="ops"><button class="warn" onclick="Workspace.deleteKnowledge(' + d.id + ')">删除</button></div></div>';
       }).join('') + '</div>' : '<div class="empty">还没有文档。输入本机路径导入。</div>';
     });
   }
@@ -1183,13 +1229,15 @@
     }));
     if ($('ctxTodo').checked) tasks.push(api('/api/todos?view=today').then(function (r) { ctx.todos = (r.data.todos || []).slice(0, 8).map(function (t) { return { title: t.title, due_at: t.due_at, priority: t.priority }; }); }));
     Promise.all(tasks).then(function () {
-      WS.aiBusy = true; WS.aiAbort = new AbortController();
+      var seq = WS.aiSeq = (WS.aiSeq || 0) + 1;
+      WS.aiBusy = true; WS.aiStopped = false; WS.aiAbort = new AbortController();
       $('aiHint').textContent = '生成中…';
       var box = $('aiMessages'); if (box.querySelector('.empty')) box.innerHTML = '';
       box.innerHTML += '<div class="ai-msg user">' + esc(txt) + '</div><div class="ai-msg assistant" id="aiPending">正在生成…</div>';
       box.scrollTop = box.scrollHeight;
       $('aiInput').value = '';
       api('/api/assistant/chat', 'POST', { conversation_id: WS.convo || 0, message: txt, context: ctx }, { signal: WS.aiAbort.signal }).then(function (r) {
+        if (seq !== WS.aiSeq) return;
         WS.aiBusy = false; $('aiHint').textContent = '生成完成';
         var pend = $('aiPending'); if (pend) pend.parentNode.removeChild(pend);
         if (!r.ok) {
@@ -1205,6 +1253,8 @@
     });
   }
   function stopAi() {
+    WS.aiStopped = true;
+    WS.aiSeq = (WS.aiSeq || 0) + 1;
     if (WS.aiAbort) { WS.aiAbort.abort(); WS.aiAbort = null; }
     WS.aiBusy = false; $('aiHint').textContent = '已停止（本轮结果丢弃）';
     var p = $('aiPending'); if (p) p.textContent = '已停止生成';
@@ -1274,7 +1324,7 @@
       var box = $('shotWall'); if (!box) return;
       if (!WS.shots.length) { box.innerHTML = '<div class="empty">尚未导入截图</div>'; return; }
       box.innerHTML = WS.shots.map(function (s) {
-        return '<div class="shot"><img src="' + mediaUrl(s.thumb_path || s.path) + '" onclick="Workspace.openShot(' + JSON.stringify(s.path).replace(/"/g, '&quot;') + ')" alt=""><div class="bar"><button class="' + (s.favorite ? 'on' : '') + '" onclick="Workspace.favShot(' + s.id + ',' + !s.favorite + ')">★</button></div></div>';
+        return '<div class="shot"><img src="' + mediaUrl(s.thumb_path || s.path) + '" onclick="Workspace.openShot(' + s.id + ')" alt=""><div class="bar"><button class="' + (s.favorite ? 'on' : '') + '" onclick="Workspace.favShot(' + s.id + ',' + !s.favorite + ')">★</button></div></div>';
       }).join('');
     });
   }
@@ -1283,7 +1333,7 @@
     api('/api/games/' + gid + '/screenshots/import', 'POST', { folder: $('shotFolder').value }).then(function (r) { toast(r.ok ? ('导入 ' + r.data.added + ' 张') : (r.data.message || '导入失败')); loadScreenshots(); });
   }
   function favShot(id, val) { api('/api/games/screenshots/' + id + '/favorite', 'POST', { favorite: val }).then(function (r) { if (r.ok) loadScreenshots(); }); }
-  function openShot(path) { api('/api/export/open', 'POST', { path: path }).then(function (r) { if (!r.ok) toast('只能打开本端数据目录内文件'); }); }
+  function openShot(id) { api('/api/games/screenshots/' + id + '/open', 'POST', {}).then(function (r) { if (!r.ok) toast(r.data.message || '打开失败'); }); }
 
   // ---------------- 命令面板 ----------------
   function initPalette() {
@@ -1338,8 +1388,9 @@
       });
     }
     document.addEventListener('keydown', function (e) {
+      if (isEditingText()) return;
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'v') {
-        if (currentPage() === 'productivity') { e.preventDefault(); goTab('productivity', 'productivity.clipboard'); }
+        e.preventDefault(); goTab('productivity', 'productivity.clipboard');
       }
       if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'a') { e.preventDefault(); goTab('productivity', 'productivity.capture'); setTimeout(captureScreen, 120); }
       if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newNote(); }

@@ -1,6 +1,7 @@
 /* 日常工作助手：工作台、效率中心、AI、知识库、游戏库 */
 .sidebar{padding-top:10px}
 .nav-scroll{display:flex;flex-direction:column;gap:3px;overflow-y:auto;min-height:0;padding-right:2px}
+.nav[hidden]{display:none}
 .nav-scroll::-webkit-scrollbar{width:6px}
 .nav-scroll::-webkit-scrollbar-thumb{background:var(--line);border-radius:6px}
 .side-foot{flex:0 0 auto;padding-top:8px;background:var(--surface);border-top:1px solid var(--line2)}
@@ -73,6 +74,7 @@
 .wb-row small{display:block;font-size:10.5px;color:var(--ink3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wb-row .tagx{flex:0 0 auto}
 .wb-empty{color:var(--ink3);font-size:11.5px;padding:14px 0;text-align:center}
+.wb-dep-hint{grid-column:1/-1;display:flex;align-items:center;gap:10px;justify-content:center;padding:8px 10px;border:1px dashed var(--line);border-radius:8px;color:var(--ink3);font-size:12px}
 .wb-flow-run{border:0;background:transparent;color:var(--brand);font-size:11px;padding:2px 4px}
 .wb-flow-run:hover{text-decoration:underline}
 

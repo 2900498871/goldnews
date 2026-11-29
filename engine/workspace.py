@@ -253,12 +253,12 @@ class WorkStore:
         elif view == "all":
             rows = self.db.rows("SELECT * FROM todo WHERE status!='canceled' ORDER BY status, due_at IS NULL, due_at, id DESC LIMIT 300")
         elif view == "overdue":
-            rows = self.db.rows("SELECT * FROM todo WHERE status!='done' AND due_at IS NOT NULL AND due_at<? ORDER BY due_at", (now,))
+            rows = self.db.rows("SELECT * FROM todo WHERE status NOT IN ('done','canceled') AND due_at IS NOT NULL AND due_at<? ORDER BY due_at", (now,))
         elif view == "week":
             end = (date.today() + timedelta(days=7)).isoformat()
-            rows = self.db.rows("SELECT * FROM todo WHERE status!='done' AND due_at>=? AND due_at<? ORDER BY due_at", (today, end))
+            rows = self.db.rows("SELECT * FROM todo WHERE status NOT IN ('done','canceled') AND due_at>=? AND due_at<? ORDER BY due_at", (today, end))
         else:
-            rows = self.db.rows("SELECT * FROM todo WHERE status!='done' AND (due_at IS NULL OR due_at<?) ORDER BY due_at IS NULL, due_at, important DESC, id DESC LIMIT 200", (tomorrow,))
+            rows = self.db.rows("SELECT * FROM todo WHERE status NOT IN ('done','canceled') AND (due_at IS NULL OR due_at<?) ORDER BY due_at IS NULL, due_at, important DESC, id DESC LIMIT 200", (tomorrow,))
         for r in rows:
             r["subtasks"] = self.db.rows("SELECT * FROM todo_subtask WHERE todo_id=? ORDER BY sort_order, id", (r["id"],))
         return rows
@@ -475,11 +475,11 @@ class WorkStore:
         today, tomorrow = _today_bounds()
         now = now_bj().strftime("%Y-%m-%dT%H:%M")
         counts = {
-            "today": self.db.one("SELECT COUNT(*) AS n FROM todo WHERE status!='done' AND (due_at IS NULL OR due_at<?)", (tomorrow,))["n"],
-            "overdue": self.db.one("SELECT COUNT(*) AS n FROM todo WHERE status!='done' AND due_at IS NOT NULL AND due_at<?", (now,))["n"],
+            "today": self.db.one("SELECT COUNT(*) AS n FROM todo WHERE status NOT IN ('done','canceled') AND (due_at IS NULL OR due_at<?)", (tomorrow,))["n"],
+            "overdue": self.db.one("SELECT COUNT(*) AS n FROM todo WHERE status NOT IN ('done','canceled') AND due_at IS NOT NULL AND due_at<?", (now,))["n"],
             "done_today": self.db.one("SELECT COUNT(*) AS n FROM todo WHERE status='done' AND completed_at LIKE ?", (today + "%",))["n"],
         }
-        next_todo = self.db.one("SELECT id,title,due_at,priority FROM todo WHERE status!='done' AND due_at IS NOT NULL ORDER BY due_at LIMIT 1")
+        next_todo = self.db.one("SELECT id,title,due_at,priority FROM todo WHERE status NOT IN ('done','canceled') AND due_at IS NOT NULL ORDER BY due_at LIMIT 1")
         events = self.db.rows("SELECT id,title,start_at,end_at,all_day,location FROM calendar_event WHERE start_at>=? AND start_at<? ORDER BY start_at LIMIT 8",
                               (today, (date.today() + timedelta(days=4)).isoformat()))
         return {
@@ -583,6 +583,8 @@ class WorkStore:
         ts = iso_bj()
         with self.db.conn() as c:
             if wid:
+                if not c.execute("SELECT 1 FROM workflow_template WHERE id=?", (wid,)).fetchone():
+                    return {"ok": False, "message": "工作流不存在，可能已被删除"}
                 c.execute("UPDATE workflow_template SET name=?,description=?,graph_json=?,version=version+1,updated_at=? WHERE id=?",
                           (str(d.get("name") or "未命名工作流")[:120], str(d.get("description") or "")[:500],
                            json.dumps(graph, ensure_ascii=False), ts, wid))
@@ -723,11 +725,12 @@ class WorkStore:
                     if not os.path.isabs(target):
                         target = os.path.join(root, date.today().strftime("%Y%m%d") + "-" + target)
                     target = os.path.abspath(target)
-                    if not (target == root or target.startswith(root + os.sep)):
-                        raise RuntimeError("输出路径必须在 data\\workflow-output 内")
-                    os.makedirs(os.path.dirname(target), exist_ok=True)
                     if not target.lower().endswith(".txt"):
                         target += ".txt"
+                    target = os.path.abspath(target)
+                    if not target.startswith(root + os.sep):
+                        raise RuntimeError("输出路径必须在 data\\workflow-output 内")
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
                     with open(target, "w", encoding="utf-8") as f:
                         f.write(render(cfg.get("value") or ctx.get("input") or out))
                     out = target
@@ -809,6 +812,19 @@ class ClipboardWatcher:
             import ctypes
             from ctypes import wintypes
             user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+            # 64 位下必须声明句柄返回值，否则默认 c_int 会截断剪贴板句柄
+            user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+            user32.OpenClipboard.restype = wintypes.BOOL
+            user32.IsClipboardFormatAvailable.argtypes = [wintypes.UINT]
+            user32.IsClipboardFormatAvailable.restype = wintypes.BOOL
+            user32.GetClipboardData.argtypes = [wintypes.UINT]
+            user32.GetClipboardData.restype = ctypes.c_void_p
+            kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+            kernel32.GlobalLock.restype = ctypes.c_void_p
+            kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+            kernel32.GlobalUnlock.restype = wintypes.BOOL
+            user32.CloseClipboard.restype = wintypes.BOOL
             if not user32.OpenClipboard(None):
                 return ""
             try:
@@ -817,13 +833,13 @@ class ClipboardWatcher:
                 h = user32.GetClipboardData(13)
                 if not h:
                     return ""
-                ptr = user32.GlobalLock(h)
+                ptr = kernel32.GlobalLock(h)
                 if not ptr:
                     return ""
                 try:
                     return ctypes.wstring_at(ptr)
                 finally:
-                    user32.GlobalUnlock(h)
+                    kernel32.GlobalUnlock(h)
             finally:
                 user32.CloseClipboard()
         except Exception:
@@ -845,6 +861,11 @@ class ClipboardWatcher:
     def start(self):
         if os.name != "nt":
             return
+        # 启动前已在剪贴板里的内容不补记，避免把启动前的密码/验证码带入历史
+        try:
+            self._last = self.read_text()
+        except Exception:
+            self._last = ""
         threading.Thread(target=self.loop, name="clipboard-watcher", daemon=True).start()
 
     def stop(self):
@@ -931,7 +952,11 @@ class KnowledgeStore:
             reader = PdfReader(path)
             parts = []
             for i, pg in enumerate(reader.pages):
-                parts.append("[第%d页] %s" % (i + 1, pg.extract_text() or ""))
+                t = (pg.extract_text() or "").strip()
+                if t:
+                    parts.append("[第%d页] %s" % (i + 1, t))
+            if not parts:
+                return "", "PDF 没有可提取文字（扫描版 PDF 需 OCR，本期未接入）"
             return "\n\n".join(parts), ""
         return "", "不支持的文件类型：%s" % ext
 
@@ -941,7 +966,10 @@ class KnowledgeStore:
             return {"ok": False, "message": "文件不存在"}
         if os.path.getsize(path) > 50 * 1024 * 1024:
             return {"ok": False, "message": "单文件不能超过 50MB"}
-        text, err = self._extract(path)
+        try:
+            text, err = self._extract(path)
+        except Exception as e:
+            return {"ok": False, "message": "解析失败：%s: %s" % (type(e).__name__, str(e)[:160])}
         if err:
             return {"ok": False, "message": err}
         text = (text or "").strip()
@@ -961,9 +989,16 @@ class KnowledgeStore:
             if i + size >= len(text):
                 break
         with self.lock, self._conn() as c:
-            cur = c.execute("INSERT INTO knowledge_doc(collection,title,path,size,status,chars,indexed_at,created_at) VALUES(?,?,?,?,?,?,?,?)",
-                            (collection, name, dest, os.path.getsize(dest), "ready", len(text), iso_bj(), iso_bj()))
-            did = cur.lastrowid
+            old = c.execute("SELECT id FROM knowledge_doc WHERE path=?", (dest,)).fetchone()
+            if old:
+                did = old["id"]
+                c.execute("DELETE FROM knowledge_chunk WHERE doc_id=?", (did,))
+                c.execute("UPDATE knowledge_doc SET collection=?,title=?,size=?,status='ready',chars=?,indexed_at=? WHERE id=?",
+                          (collection, name, os.path.getsize(dest), len(text), iso_bj(), did))
+            else:
+                cur = c.execute("INSERT INTO knowledge_doc(collection,title,path,size,status,chars,indexed_at,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                                (collection, name, dest, os.path.getsize(dest), "ready", len(text), iso_bj(), iso_bj()))
+                did = cur.lastrowid
             for i, ch in enumerate(chunks):
                 c.execute("INSERT INTO knowledge_chunk(doc_id,idx,page,text) VALUES(?,?,?,?)", (did, i, 0, ch))
             c.commit()
@@ -986,33 +1021,84 @@ class KnowledgeStore:
         q = str(q or "").strip()
         if not q:
             return []
+        limit = max(1, min(30, limit))
         like = "%" + q + "%"
         with self._conn() as c:
             rows = c.execute("SELECT k.id,k.doc_id,k.idx,k.page,k.text,d.title,d.path,d.collection "
                              "FROM knowledge_chunk k JOIN knowledge_doc d ON d.id=k.doc_id "
-                             "WHERE k.text LIKE ? ORDER BY k.id DESC LIMIT ?", (like, max(1, min(30, limit)))).fetchall()
-        out = []
-        for r in rows:
-            t = r["text"]
-            pos = t.lower().find(q.lower())
-            start = max(0, pos - 80) if pos >= 0 else 0
-            out.append({"doc_id": r["doc_id"], "title": r["title"], "path": r["path"],
-                        "collection": r["collection"], "page": r["page"],
-                        "snippet": t[start:start + 260]})
-        return out
+                             "WHERE k.text LIKE ? ORDER BY k.id DESC LIMIT ?", (like, limit)).fetchall()
+            # 自然语言问题通常不是文档里的连续原文：整句没命中时拆成关键词再检索
+            if len(rows) < limit and len(q) >= 4:
+                rows = self._search_terms(c, q, limit)
+        return [self._hit(r, q) for r in rows]
+
+    @staticmethod
+    def _terms(q: str) -> list[str]:
+        q = re.sub(r"[，。！？、；：,.!?;:（）()\[\]【】“”‘’\"'《》<>]", " ", q.lower())
+        for w in ("怎么", "什么", "如何", "为什么", "请问", "一下", "哪些", "是否",
+                  "可以", "能否", "帮我", "总结", "介绍", "说明", "这份", "这个"):
+            q = q.replace(w, " ")
+        terms = []
+        for part in re.findall(r"[a-z0-9_]{2,}|[\u4e00-\u9fa5]{2,}", q):
+            if re.match(r"^[a-z0-9_]+$", part):
+                terms.append(part)
+                continue
+            # 中文按 2~4 字滑窗，长词优先；只取少量，避免常见双字词淹没结果
+            for n in (4, 3, 2):
+                for i in range(0, len(part) - n + 1):
+                    t = part[i:i + n]
+                    if t not in terms:
+                        terms.append(t)
+                if len(terms) >= 24:
+                    break
+        return terms[:24]
+
+    def _search_terms(self, c, q: str, limit: int):
+        hits = {}
+        for term in self._terms(q):
+            rows = c.execute("SELECT k.id,k.doc_id,k.idx,k.page,k.text,d.title,d.path,d.collection "
+                             "FROM knowledge_chunk k JOIN knowledge_doc d ON d.id=k.doc_id "
+                             "WHERE k.text LIKE ? ORDER BY k.id DESC LIMIT 20",
+                             ("%" + term + "%",)).fetchall()
+            for r in rows:
+                item = hits.get(r["id"])
+                if item is None:
+                    item = dict(r)
+                    item["_score"] = 0
+                    hits[r["id"]] = item
+                item["_score"] += 1
+        ordered = sorted(hits.values(), key=lambda x: (-x["_score"], -x["id"]))
+        return ordered[:limit]
+
+    @staticmethod
+    def _hit(r, q: str) -> dict:
+        t = r["text"]
+        pos = t.lower().find(q.lower())
+        term = q
+        if pos < 0:
+            # 关键词检索命中时，摘要定位到命中的词附近
+            for m in re.finditer(r"[a-z0-9_]{2,}|[\u4e00-\u9fa5]{2,}", q.lower()):
+                term = m.group(0)
+                pos = t.lower().find(term)
+                if pos >= 0:
+                    break
+        start = max(0, pos - 80) if pos >= 0 else 0
+        return {"doc_id": r["doc_id"], "title": r["title"], "path": r["path"],
+                "collection": r["collection"], "page": r["page"],
+                "snippet": t[start:start + 260]}
 
     def ask(self, question: str, top_k: int = 5) -> dict:
-        if not self.analyzer:
-            return {"ok": False, "message": "AI 服务未初始化"}
         hits = self.search(question, limit=top_k)
         if not hits:
             return {"ok": False, "message": "本地知识库没有检索到相关内容，请先导入文档或换关键词"}
+        if not self.analyzer:
+            return {"ok": True, "local_only": True, "answer": "未配置 AI，先给出本地检索到的片段；可点开出处查看原文。", "sources": hits}
         ctx = "\n\n".join("[%d] %s：%s" % (i + 1, h["title"], h["snippet"]) for i, h in enumerate(hits))
         ai = self.analyzer.summarize(
             "你是本地知识库助手。只根据给出的资料回答，资料不足时明确说没有找到；回答末尾列出引用编号。",
             "问题：%s\n\n资料：\n%s" % (question, ctx), max_tokens=1400)
         if not ai.get("ok"):
-            return ai
+            return {"ok": True, "local_only": True, "answer": "AI 暂时不可用（%s），先给出本地检索到的片段。" % (ai.get("reason") or "调用失败"), "sources": hits}
         return {"ok": True, "answer": ai.get("text") or "", "sources": hits}
 
 
@@ -1257,6 +1343,7 @@ class GameStore:
         os.makedirs(outdir, exist_ok=True)
         zpath = os.path.join(outdir, ts + ".zip")
         manifest = []
+        file_count = 0
         with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
             for i, p in enumerate(paths):
                 p = os.path.abspath(str(p))
@@ -1269,15 +1356,24 @@ class GameStore:
                             full = os.path.join(base, fn)
                             rel = os.path.relpath(full, p)
                             z.write(full, arc + "/" + rel)
+                            file_count += 1
                     manifest.append({"index": i, "source": p, "is_dir": True})
                 else:
                     z.write(p, arc + "/" + os.path.basename(p))
+                    file_count += 1
                     manifest.append({"index": i, "source": p, "is_dir": False})
             z.writestr("golddesk_manifest.json", json.dumps(manifest, ensure_ascii=False))
-        if not os.path.getsize(zpath):
-            os.remove(zpath)
+        if not file_count:
+            try:
+                os.remove(zpath)
+            except OSError:
+                pass
             return {"ok": False, "message": "存档路径下没有可备份的文件"}
-        sha = hashlib.sha256(open(zpath, "rb").read()).hexdigest()
+        h = hashlib.sha256()
+        with open(zpath, "rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(chunk)
+        sha = h.hexdigest()
         with self.db.conn() as c:
             cur = c.execute("INSERT INTO game_saves(game_id,file_path,size,sha256,note,created_at) VALUES(?,?,?,?,?,?)",
                             (gid, zpath, os.path.getsize(zpath), sha, str(note or "")[:200], iso_bj()))
@@ -1398,6 +1494,19 @@ class GameStore:
             c.execute("UPDATE game_screenshots SET favorite=? WHERE id=?", (bool(fav), sid))
             c.commit()
         return {"ok": True}
+
+    def open_screenshot(self, sid: int) -> dict:
+        row = self.db.one("SELECT path FROM game_screenshots WHERE id=?", (sid,))
+        path = str(row.get("path") or "") if row else ""
+        if not path or not os.path.isfile(path):
+            return {"ok": False, "message": "截图文件不存在"}
+        if os.name != "nt":
+            return {"ok": False, "message": "仅 Windows 支持直接打开截图"}
+        try:
+            os.startfile(path)
+            return {"ok": True, "path": path}
+        except Exception as e:
+            return {"ok": False, "message": str(e)}
 
 
 # ---------------- AI 会话 ----------------
@@ -1539,7 +1648,12 @@ def file_execute_rename(items: list[dict]) -> dict:
     done = []
     for it in items:
         old = os.path.abspath(str(it.get("path") or ""))
-        new = os.path.join(os.path.dirname(old), os.path.basename(str(it.get("new") or "")))
+        name = os.path.basename(str(it.get("new") or ""))
+        if not name or name in (".", ".."):
+            continue
+        new = os.path.join(os.path.dirname(old), name)
+        if new == old:
+            continue
         if not os.path.isfile(old) or not _safe_user_dir(os.path.dirname(old)):
             continue
         if os.path.exists(new):

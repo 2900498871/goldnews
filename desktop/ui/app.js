@@ -3321,7 +3321,7 @@
     api('/api/daily/preview', 'POST', { mode: mode || 'day', period: period || null }).then(function (r) {
       var d = r.data || {};
       if (!ok(r)) { toast(d.message || '还没有可预览的合并文档'); return; }
-      $('mailSubject').textContent = d.subject || '合并邮件预览';
+      $('mergeMailTitle').textContent = d.subject || '合并邮件预览';
       $('mailPath').textContent = d.path || '';
       $('mailFrame').srcdoc = '<!doctype html><body style="margin:0;padding:16px;background:#fff">' + (d.html || '') + '</body>';
       $('mailModal').className = 'modal-mask show';

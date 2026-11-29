@@ -342,6 +342,9 @@ class Instance:
         m = re.match(r"^/api/games/screenshots/(\d+)/favorite$", p)
         if m:
             return self.games.toggle_favorite(int(m.group(1)), bool(b.get("favorite")))
+        m = re.match(r"^/api/games/screenshots/(\d+)/open$", p)
+        if m:
+            return self.games.open_screenshot(int(m.group(1)))
         if p == "/api/capture/screen":
             return capture_screen(self.data_dir, str(b.get("mode") or "full"))
         if p == "/api/capture/ocr":
@@ -434,8 +437,15 @@ def make_handler(inst: Instance):
             """只读本端 data 目录内的图片，供截图/缩略图预览。"""
             p = os.path.abspath(path or "")
             root = os.path.abspath(inst.data_dir)
-            if not p.startswith(root + os.sep) or not os.path.isfile(p):
-                return self.send_error(404)
+            inside = (p == root or p.startswith(root + os.sep))
+            if not inside or not os.path.isfile(p):
+                # 游戏封面/截图可能原始位置在游戏目录：只放行数据库里登记过的路径
+                ok = False
+                if os.path.isfile(p):
+                    ok = bool(inst.db.one("SELECT 1 AS ok FROM games WHERE cover_path=?", (p,)) or
+                              inst.db.one("SELECT 1 AS ok FROM game_screenshots WHERE path=?", (p,)))
+                if not ok:
+                    return self.send_error(404)
             ext = os.path.splitext(p)[1].lower()
             ctype = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
                      ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp"}.get(ext)
