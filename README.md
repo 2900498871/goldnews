@@ -9,8 +9,9 @@
 - **现象**：设置页「平台登录」里点「改用官方页面登录」，完成登录并关闭窗口后，设置页仍显示未登录；要到「多平台中心」点一次该平台，触发官方页 Cookie 回写，再回设置页才变已登录。
 - **根因**：登录窗的轮询线程先读 Cookie 再看窗口是否关闭。窗口销毁后 `window.get_cookies()` 返回空列表而不是抛异常，最后一次空读被当成“未登录”写回 `platform_login.json`，把刚登录成功的状态覆盖掉；多平台中心点开官方页时会重新探测，所以看起来“点一下再回来才生效”。
 - **修复**：`engine/platforms.py` 的 `_poll()` 改为先判断 `window.events.closed` 再读 Cookie，关闭后不再拿空读覆盖状态；登录模式结束时新增 `_probe_after_login_close()`，改用 WebView2 `CookieManager` 跨平台域名补读一次，读到认证 Cookie 才写已登录（微博仍以 `SSOLoginState` 判断，避免匿名 `SUB/SUBP` 误报；小红书等依赖页面登录标记的平台不在关闭后猜登录态，避免匿名 Cookie 误报），读不到就保留上一次状态。登录轮询间隔从 1.2 秒缩短到 0.6 秒，减少“登录后立刻关窗、还没轮询到”的窗口期。
-- **验证**：用临时 WebView2 profile 打开百度官方登录窗，向 `.baidu.com` 写入测试 `BDUSS`；轮询中状态为已登录，销毁窗口后状态仍为已登录（修复前同一流程会回退为未登录）。
-- **打包产物**：主版 `dist\日常小助手.exe` 16,815,955 bytes（14:27:52，SHA256 `5B8FFDE2…2BBCF3`）；Win7 版 `dist\win7\日常小助手.exe` 16,815,955 bytes（14:29:00，SHA256 `D1C53127…4C2E91A`）。主版已重启，`/api/health` 正常；前端版本不变 `20261129ms5`。
+- **快手 Cookie 名兼容**：实测快手登录后主站会话票已从旧的 `kuaishou.web.cp.api_st/_ph` 变为 `kuaishou.server.webday7_st/_ph`，旧判断会读到 Cookie 仍判未登录；`auth_cookies` 已同时加入新旧两套名称（另兼容 `server.web_st/web_ph`、`web.api_st/api_ph`）。用用户实际 Cookie 名验证四个名称命中，判定为已登录。
+- **验证**：打包版用用户已登录的快手 Cookie 实测：登录窗打开期间状态仍为未登录，取消/关闭窗口后由 `_probe_after_login_close()` 补读，状态变为 `logged_in=true`；百度临时 profile 测试同样在关窗后保持已登录（修复前会回退为未登录）。
+- **打包产物**：主版 `dist\日常小助手.exe` 16,816,006 bytes（14:37:19，SHA256 `15D0D66B…8D1E65AE`）；Win7 版 `dist\win7\日常小助手.exe` 16,816,017 bytes（14:38:16，SHA256 `7312D060…BAC9280C`）。主版已重启，`/api/health` 正常；前端版本不变 `20261129ms5`。
 
 **2026-11-29 第二十七轮（局域网「同步平台」：一键把已登录平台 Cookie 推到配对设备）**
 
