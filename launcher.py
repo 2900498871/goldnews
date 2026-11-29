@@ -1236,6 +1236,19 @@ class _WvDrag:
         """页面从隐藏变为可见时调用（最小化后还原）。"""
         return _wv_heal()
 
+    def pick_folder(self) -> str:
+        """桌面窗口内选择知识库来源文件夹；失败返回空字符串。"""
+        try:
+            if _WV is None:
+                return ""
+            import webview
+            result = _WV.create_file_dialog(webview.FOLDER_DIALOG, allow_multiple=False)
+            if result:
+                return str(result[0])
+        except Exception:
+            pass
+        return ""
+
 
 _WV_DRAG = _WvDrag()
 _WV_HEAL_LOCK = threading.Lock()

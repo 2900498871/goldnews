@@ -12,6 +12,25 @@
 .menu-settings-body .menu-tree{margin-top:2px;max-height:none;height:auto;overflow:visible}
 .menu-settings-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 20px;border-top:1px solid var(--line);background:var(--surface)}
 body.menu-settings-open{overflow:hidden}
+.config-settings-modal{width:min(880px,92vw);max-width:92vw;height:min(82vh,820px);max-height:82vh;padding:0;display:flex;flex-direction:column;overflow:hidden}
+.config-settings-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:18px 20px 10px;border-bottom:1px solid var(--line)}
+.config-settings-head h3{margin:0 0 5px}
+.config-settings-close{font-size:18px;line-height:1;padding:4px 10px}
+.config-settings-meta{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:10px 20px 0}
+.config-settings-body{flex:1;min-height:0;overflow-y:auto;padding:14px 20px 14px}
+.config-settings-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:11px 20px;border-top:1px solid var(--line);background:var(--surface)}
+.config-settings-foot .btnrow{flex-wrap:wrap;justify-content:flex-end}
+.config-settings-body .form.gridform{grid-template-columns:190px 1fr;gap:7px 12px}
+.config-settings-body .form.gridform input,.config-settings-body .form.gridform select,.config-settings-body .form.gridform .secret input{padding:6px 9px}
+.config-settings-body .form.gridform label{font-size:11px}
+.config-settings-body .form.gridform .secret{margin:0}
+body.config-settings-open{overflow:hidden}
+@media (max-width:760px){
+  .config-settings-modal{width:94vw;max-width:94vw;height:88vh;max-height:88vh}
+  .config-settings-body{padding-left:12px;padding-right:12px}
+  .config-settings-body .form.gridform{grid-template-columns:1fr}
+  .config-settings-head,.config-settings-foot{padding-left:14px;padding-right:14px}
+}
 @media (max-width:760px){
   .menu-settings-modal{width:94vw;max-width:94vw;height:88vh;max-height:88vh}
   .menu-settings-modal .menu-settings-tools{margin-left:12px;margin-right:12px}
@@ -114,6 +133,28 @@ body.menu-settings-open{overflow:hidden}
 .ws-list-item .ops button{border:1px solid var(--line);background:var(--surface);border-radius:5px;padding:3px 6px;font-size:10.8px;color:var(--ink2)}
 .ws-list-item .ops button:hover{border-color:var(--brand);color:var(--brand)}
 .ws-list-item .ops button.warn:hover{border-color:var(--up);color:var(--up)}
+.ws-select{border:1px solid var(--line);background:var(--surface2);border-radius:7px;padding:7px 9px;color:var(--ink);outline:none;font:inherit}
+.ws-select:focus{border-color:var(--brand);background:var(--surface)}
+.kb-check{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--ink2);white-space:nowrap}
+.kb-check input{width:auto!important;min-width:0!important;flex:none!important}
+.kb-filter-sub{margin-top:-2px}
+.kb-source-card{background:linear-gradient(180deg,var(--surface) 0%,var(--surface2) 100%)}
+.kb-source-row .tx small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kb-doc-row .tx small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kb-error{color:var(--up)!important;white-space:normal!important}
+.kb-badge{display:inline-block;font-size:9.5px;line-height:1;padding:3px 5px;border-radius:5px;vertical-align:middle;font-weight:500}
+.kb-badge.ok{background:rgba(38,166,91,.10);color:#1f8a4c}
+.kb-badge.bad{background:rgba(220,53,69,.10);color:var(--up)}
+.kb-badge.warn{background:rgba(230,145,20,.12);color:#b5740b}
+.kb-badge.muted{background:var(--surface3,#eef1f5);color:var(--ink3)}
+.kb-job{margin:8px 0 10px;padding:8px 9px;border:1px solid var(--line2);border-radius:8px;background:var(--surface2)}
+.kb-job-head{display:flex;justify-content:space-between;gap:8px;font-size:11px;color:var(--ink2);flex-wrap:wrap}
+.kb-job-head b{font-size:11.5px;color:var(--ink)}
+.kb-progress{height:5px;background:var(--line2);border-radius:4px;overflow:hidden;margin:6px 0 4px}
+.kb-progress i{display:block;height:100%;background:var(--brand);transition:width .2s}
+.kb-errors small{display:block;color:var(--up);font-size:10px;line-height:1.5}
+.kb-pager{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:9px;font-size:11px;color:var(--ink3)}
+.kb-pager button:disabled{opacity:.45;cursor:not-allowed}
 
 /* 工作流画布 */
 .wf-shell{display:grid;grid-template-columns:190px minmax(0,1fr) 250px;gap:10px;height:calc(100vh - 205px);min-height:520px}

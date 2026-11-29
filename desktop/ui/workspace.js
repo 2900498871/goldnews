@@ -123,7 +123,8 @@
     flow: null, flowSel: '', flowView: { x: 0, y: 0, zoom: 1 }, flowHistory: [], flowFuture: [], flowDirty: false, connecting: null,
     clipPaused: false, fileItems: [], capPath: '', mailDraftId: 0,
     convos: [], convo: 0, aiAbort: null, aiBusy: false, aiStopped: false,
-    games: [], shots: [], gtab: 'entertainment.games'
+    games: [], shots: [], gtab: 'entertainment.games',
+    kb: { page: 0, size: 100, total: 0, job: '', timer: null, sources: [], collections: [] }
   };
 
   // ---------------- 菜单与页签 ----------------
@@ -1210,34 +1211,231 @@
   }
 
   // ---------------- 知识库 ----------------
+  function kbSize(n) {
+    n = Number(n || 0);
+    return n < 1024 ? '<1 KB' : (n < 1024 * 1024 ? Math.round(n / 1024) + ' KB' : (n / 1024 / 1024).toFixed(1) + ' MB');
+  }
+  function kbStatusText(s) {
+    return { ready: '已索引', failed: '失败', skipped: '已跳过', missing: '源文件缺失', stale: '源文件已变更' }[s] || (s || '—');
+  }
+  function kbStatusClass(s) { return 'kb-badge ' + ({ ready: 'ok', failed: 'bad', skipped: 'muted', missing: 'warn', stale: 'warn' }[s] || 'muted'); }
+  function kbQuery(o) {
+    var p = [];
+    Object.keys(o).forEach(function (k) { if (o[k] !== undefined && o[k] !== null && o[k] !== '') p.push(encodeURIComponent(k) + '=' + encodeURIComponent(o[k])); });
+    return p.join('&');
+  }
+  function renderKnowledgeCollections() {
+    var opts = ['<option value="">全部集合</option>'];
+    WS.kb.collections.forEach(function (c) { opts.push('<option value="' + esc(c) + '">' + esc(c) + '</option>'); });
+    ['kbCollectionFilter', 'kbAskCollection'].forEach(function (id) {
+      var el = $(id); if (!el) return;
+      var old = el.value;
+      el.innerHTML = opts.join('');
+      if (old && WS.kb.collections.indexOf(old) >= 0) el.value = old;
+    });
+    var dl = $('kbCollectionList');
+    if (dl) dl.innerHTML = WS.kb.collections.map(function (c) { return '<option value="' + esc(c) + '">'; }).join('');
+  }
   function loadKnowledge() {
     if (!WS.prefs) return;
-    api('/api/knowledge/docs').then(function (r) {
-      var docs = r.data.docs || [];
-      var count = $('kbCount'); if (count) count.textContent = docs.length + ' 份文档';
-      var box = $('kbDocs'); if (!box) return;
-      box.innerHTML = docs.length ? '<div class="ws-list">' + docs.map(function (d) {
-        return '<div class="ws-list-item"><div class="tx"><b>' + esc(d.title) + '</b><small>' + esc(d.collection) + ' · ' + (d.chars || 0) + ' 字 · ' + (((d.size || 0) < 1024) ? '&lt;1 KB' : Math.round((d.size || 0) / 1024) + ' KB') + ' · 已索引</small></div><div class="ops"><button class="warn" onclick="Workspace.deleteKnowledge(' + d.id + ')">删除</button></div></div>';
-      }).join('') + '</div>' : '<div class="empty">还没有文档。输入本机路径导入。</div>';
+    var filters = {
+      collection: ($('kbCollectionFilter') || {}).value || '',
+      status: ($('kbStatusFilter') || {}).value || '',
+      type: ($('kbTypeFilter') || {}).value || '',
+      q: (($('kbDocSearch') || {}).value || '').trim(),
+      limit: WS.kb.size, offset: WS.kb.page * WS.kb.size
+    };
+    Promise.all([
+      api('/api/knowledge/docs?' + kbQuery(filters)),
+      api('/api/knowledge/sources')
+    ]).then(function (rs) {
+      var d = rs[0] && rs[0].ok ? rs[0].data : {};
+      var s = rs[1] && rs[1].ok ? rs[1].data : {};
+      WS.kb.collections = d.collections || [];
+      renderKnowledgeCollections();
+      renderKnowledgeDocs(d);
+      renderKnowledgeSources(s.sources || []);
+    });
+  }
+  function renderKnowledgeDocs(d) {
+    var docs = d.docs || [];
+    WS.kb.total = Number(d.total || 0);
+    var count = $('kbCount'); if (count) count.textContent = WS.kb.total + ' 份文档';
+    var stat = $('kbDocStat');
+    if (stat) {
+      var from = WS.kb.total ? WS.kb.page * WS.kb.size + 1 : 0;
+      var to = Math.min(WS.kb.total, WS.kb.page * WS.kb.size + docs.length);
+      stat.textContent = WS.kb.total ? ('显示 ' + from + '-' + to + ' / ' + WS.kb.total + ' 份') : '暂无文档';
+    }
+    var info = $('kbPageInfo');
+    if (info) info.textContent = '第 ' + (WS.kb.page + 1) + ' 页';
+    if ($('kbPrev')) $('kbPrev').disabled = WS.kb.page <= 0;
+    if ($('kbNext')) $('kbNext').disabled = (WS.kb.page + 1) * WS.kb.size >= WS.kb.total;
+    var box = $('kbDocs'); if (!box) return;
+    if (!docs.length) {
+      box.innerHTML = '<div class="empty">还没有文档。先引用一个文件夹，或导入单个文件。</div>';
+      return;
+    }
+    box.innerHTML = '<div class="ws-list">' + docs.map(function (d) {
+      var rel = d.rel_path || d.title || '';
+      var err = d.error ? '<small class="kb-error">' + esc(d.error) + '</small>' : '';
+      return '<div class="ws-list-item kb-doc-row"><div class="tx"><b>' + esc(d.title || '未命名') +
+        ' <span class="' + kbStatusClass(d.status) + '">' + esc(kbStatusText(d.status)) + '</span></b>' +
+        '<small>' + esc(d.collection || '我的文档') + ' · ' + esc(rel) + ' · ' + kbSize(d.size) + ' · ' + (d.chars || 0) + ' 字 · ' + esc(fmtTime(d.updated_at || d.indexed_at)) + '</small>' +
+        err + '</div><div class="ops">' +
+        '<button onclick="Workspace.reindexKnowledge(' + d.id + ')">重新索引</button>' +
+        '<button class="warn" onclick="Workspace.deleteKnowledge(' + d.id + ')">移除</button></div></div>';
+    }).join('') + '</div>';
+  }
+  function renderKnowledgeSources(sources) {
+    WS.kb.sources = sources || [];
+    var box = $('kbSources'); if (!box) return;
+    if (!sources.length) {
+      box.innerHTML = '<div class="empty">还没有来源文件夹。输入路径后点「扫描并引用」。</div>';
+      return;
+    }
+    box.innerHTML = sources.map(function (s) {
+      var res = s.last_result || {};
+      return '<div class="ws-list-item kb-source-row"><div class="tx"><b>' + esc(s.name || '来源文件夹') +
+        ' <span class="kb-badge ok">引用</span></b><small>' + esc(s.path) + ' · 集合 ' + esc(s.collection || '我的文档') +
+        ' · ' + (s.docs || 0) + ' 份 / 已索引 ' + (s.ready || 0) + ' · 失败 ' + (s.failed || 0) + ' · 缺失 ' + (s.missing || 0) +
+        ' · ' + (s.last_scan_at ? esc(fmtTime(s.last_scan_at)) : '未扫描') + '</small>' +
+        (res.added ? '<small>上次：新增 ' + res.added + ' · 更新 ' + (res.updated || 0) + ' · 跳过 ' + (res.skipped || 0) + '</small>' : '') +
+        '</div><div class="ops"><button onclick="Workspace.rescanKnowledgeSource(' + s.id + ')">重新扫描</button>' +
+        '<button class="warn" onclick="Workspace.removeKnowledgeSource(' + s.id + ')">移除引用</button></div></div>';
+    }).join('');
+  }
+  function startKnowledgeJob(id, label) {
+    WS.kb.job = id;
+    if (WS.kb.timer) clearTimeout(WS.kb.timer);
+    toast(label || '已开始扫描');
+    pollKnowledgeJob(id);
+  }
+  function renderKnowledgeJob(job) {
+    var box = $('kbJob'); if (!box) return;
+    if (!job) { box.style.display = 'none'; box.innerHTML = ''; return; }
+    box.style.display = 'block';
+    var pct = job.total ? Math.min(100, Math.round((job.processed || 0) * 100 / job.total)) : 0;
+    var active = job.status === 'queued' || job.status === 'scanning';
+    box.innerHTML = '<div class="kb-job-head"><b>' + esc(job.phase || '扫描中') + '</b><span>' +
+      (job.processed || 0) + ' / ' + (job.total || 0) + ' · 新增 ' + (job.added || 0) + ' · 更新 ' + (job.updated || 0) +
+      ' · 跳过 ' + (job.skipped || 0) + ' · 失败 ' + (job.failed || 0) + ' · 缺失 ' + (job.missing || 0) + '</span></div>' +
+      '<div class="kb-progress"><i style="width:' + pct + '%"></i></div>' +
+      (job.message ? '<div class="hint">' + esc(job.message) + '</div>' : '') +
+      (job.errors && job.errors.length ? '<div class="kb-errors">' + job.errors.slice(-5).map(function (e) { return '<small>× ' + esc(e.path) + '：' + esc(e.reason) + '</small>'; }).join('') + '</div>' : '') +
+      (active ? '<div class="btnrow"><button class="btn sm" onclick="Workspace.cancelKnowledgeJob()">取消扫描</button></div>' : '');
+  }
+  function pollKnowledgeJob(id) {
+    api('/api/knowledge/jobs/' + encodeURIComponent(id)).then(function (r) {
+      if (!r.ok) { toast(r.data.message || '读取扫描进度失败'); return; }
+      var job = r.data.job || {};
+      renderKnowledgeJob(job);
+      if (job.status === 'done' || job.status === 'failed' || job.status === 'cancelled') {
+        WS.kb.job = '';
+        if (WS.kb.timer) clearTimeout(WS.kb.timer);
+        toast(job.status === 'done' ? ('扫描完成：新增 ' + (job.added || 0) + '，更新 ' + (job.updated || 0)) : (job.status === 'cancelled' ? '扫描已取消' : (job.message || '扫描失败')));
+        loadKnowledge();
+        return;
+      }
+      WS.kb.timer = setTimeout(function () { pollKnowledgeJob(id); }, 700);
+    });
+  }
+  function pickKnowledgeFolder() {
+    if (!(window.pywebview && window.pywebview.api && window.pywebview.api.pick_folder)) {
+      toast('浏览器模式下请手动输入文件夹路径');
+      return;
+    }
+    window.pywebview.api.pick_folder().then(function (p) {
+      if (p) $('kbFolderPath').value = p;
+    }).catch(function () { toast('打开文件夹选择失败，请手动输入路径'); });
+  }
+  function scanKnowledgeFolder() {
+    var path = (($('kbFolderPath') || {}).value || '').trim();
+    if (!path) { toast('输入文件夹绝对路径'); return; }
+    var collection = (($('kbFolderCollection') || {}).value || '').trim() || '我的文档';
+    var recursive = !!($('kbRecursive') || {}).checked;
+    var exclude = (($('kbExclude') || {}).value || '').split('|').map(function (x) { return x.trim(); }).filter(Boolean);
+    api('/api/knowledge/preflight?' + kbQuery({ path: path, recursive: recursive ? 1 : 0, exclude: exclude.join('|') })).then(function (r) {
+      if (!r.ok) { toast(r.data.message || '预检失败'); return; }
+      var p = r.data || {};
+      if (p.over_limit) { toast(p.message || '超过默认文件夹上限'); return; }
+      if (p.requires_confirm) {
+        var ok = confirm('将扫描：' + p.path + '\n文件 ' + p.files + ' 个，共 ' + kbSize(p.size) + '\n支持格式 ' + p.supported + ' 个，跳过 ' + (p.unsupported + p.too_large) + ' 个。\n\n确认开始索引？');
+        if (!ok) return;
+      }
+      api('/api/knowledge/sources', 'POST', { path: p.path, collection: collection, recursive: recursive, exclude: exclude }).then(function (x) {
+        if (!x.ok) { toast(x.data.message || '创建来源失败'); return; }
+        startKnowledgeJob(x.data.job_id, '已开始扫描：' + (p.files || 0) + ' 个文件');
+        loadKnowledge();
+      });
+    });
+  }
+  function rescanKnowledgeSource(id) {
+    api('/api/knowledge/sources/' + id + '/scan', 'POST', {}).then(function (r) {
+      if (!r.ok) { toast(r.data.message || '启动扫描失败'); return; }
+      startKnowledgeJob(r.data.job_id, '已开始重新扫描');
+    });
+  }
+  function cancelKnowledgeJob() {
+    if (!WS.kb.job) return;
+    api('/api/knowledge/jobs/' + WS.kb.job + '/cancel', 'POST', {}).then(function (r) { toast(r.data.message || (r.ok ? '已取消' : '取消失败')); });
+  }
+  function removeKnowledgeSource(id) {
+    if (!confirm('只移除知识库索引，不会删除源文件夹中的文件。继续？')) return;
+    api('/api/knowledge/sources/' + id + '/remove', 'POST', {}).then(function (r) {
+      toast(r.ok ? '已移除引用' : (r.data.message || '移除失败'));
+      if (r.ok) loadKnowledge();
+    });
+  }
+  function newKnowledgeCollection() {
+    var name = prompt('新建集合名称：');
+    if (!name || !name.trim()) return;
+    api('/api/knowledge/collections', 'POST', { name: name.trim() }).then(function (r) {
+      toast(r.ok ? '集合已创建' : (r.data.message || '创建失败'));
+      if (r.ok) loadKnowledge();
     });
   }
   function importKnowledge() {
-    var path = $('kbPath').value; if (!path) { toast('输入本机文件路径'); return; }
-    api('/api/knowledge/import', 'POST', { path: path, collection: $('kbCollection').value || '我的文档' }).then(function (r) {
+    var path = (($('kbPath') || {}).value || '').trim();
+    if (!path) { toast('输入本机文件路径'); return; }
+    api('/api/knowledge/import', 'POST', { path: path, collection: (($('kbCollection') || {}).value || '').trim() || '我的文档' }).then(function (r) {
       toast(r.ok ? '已导入 ' + (r.data.title || '') : (r.data.message || '导入失败'));
       if (r.ok) { $('kbPath').value = ''; loadKnowledge(); }
     });
   }
-  function deleteKnowledge(id) { if (!confirm('删除这份文档与索引？原文件副本也会删除。')) return; api('/api/knowledge/docs/' + id, 'POST', {}).then(function (r) { if (r.ok) { toast('已删除'); loadKnowledge(); } }); }
+  function reindexKnowledge(id) {
+    api('/api/knowledge/docs/' + id + '/reindex', 'POST', {}).then(function (r) {
+      toast(r.ok ? ('已重新索引，' + (r.data.chunks || 0) + ' 个片段') : (r.data.message || '重新索引失败'));
+      if (r.ok) loadKnowledge();
+    });
+  }
+  function deleteKnowledge(id) {
+    if (!confirm('只删除知识库索引，不会删除源文件。继续？')) return;
+    api('/api/knowledge/docs/' + id, 'POST', {}).then(function (r) {
+      toast(r.ok ? '已移除索引' : (r.data.message || '移除失败'));
+      if (r.ok) loadKnowledge();
+    });
+  }
+  function applyKnowledgeFilters() { WS.kb.page = 0; loadKnowledge(); }
+  function knowledgePage(delta) {
+    var next = WS.kb.page + delta;
+    if (next < 0 || next * WS.kb.size >= WS.kb.total) return;
+    WS.kb.page = next; loadKnowledge();
+  }
   function askKnowledge() {
-    var q = $('kbQuestion').value; if (!q) { toast('输入问题'); return; }
+    var q = (($('kbQuestion') || {}).value || '').trim();
+    if (!q) { toast('输入问题'); return; }
+    var col = ($('kbAskCollection') || {}).value || '';
     $('kbAnswer').textContent = '检索并回答中…';
-    api('/api/knowledge/ask', 'POST', { question: q, top_k: 5 }).then(function (r) {
+    $('kbSourcesHits').innerHTML = '';
+    api('/api/knowledge/ask', 'POST', { question: q, top_k: 5, collection: col }).then(function (r) {
       if (!r.ok) { $('kbAnswer').textContent = r.data.message || '回答失败'; return; }
       $('kbAnswer').textContent = r.data.answer || '';
       var src = r.data.sources || [];
-      $('kbSources').innerHTML = src.map(function (s, i) {
-        return '<div class="ws-list-item"><div class="tx"><b>[' + (i + 1) + '] ' + esc(s.title) + '</b><small>' + esc(s.snippet) + '</small></div></div>';
+      $('kbSourcesHits').innerHTML = src.map(function (s, i) {
+        var loc = s.rel_path || s.title || '';
+        if (s.page) loc += ' · 第 ' + s.page + ' 页';
+        return '<div class="ws-list-item"><div class="tx"><b>[' + (i + 1) + '] ' + esc(s.title) + '</b><small>' + esc(loc) + ' · ' + esc(s.collection || '') + '</small><small>' + esc(s.snippet) + '</small></div></div>';
       }).join('');
     });
   }
@@ -1517,6 +1715,11 @@
     loadMeetings: loadMeetings, openMeeting: openMeeting,
     loadClipboard: loadClipboard, loadKnowledge: loadKnowledge, importKnowledge: importKnowledge,
     deleteKnowledge: deleteKnowledge, askKnowledge: askKnowledge,
+    scanKnowledgeFolder: scanKnowledgeFolder, rescanKnowledgeSource: rescanKnowledgeSource,
+    pickKnowledgeFolder: pickKnowledgeFolder,
+    removeKnowledgeSource: removeKnowledgeSource, cancelKnowledgeJob: cancelKnowledgeJob,
+    newKnowledgeCollection: newKnowledgeCollection, reindexKnowledge: reindexKnowledge,
+    applyKnowledgeFilters: applyKnowledgeFilters, knowledgePage: knowledgePage,
     newChat: newChat, openChat: openChat, deleteChat: deleteChat, sendAi: sendAi, stopAi: stopAi,
     loadGames: loadGames, renderGames: renderGames, scanGames: scanGames, toggleGameAdd: toggleGameAdd,
     addGame: addGame, launchGame: launchGame, backupGame: backupGame, restoreGame: restoreGame,

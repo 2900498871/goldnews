@@ -165,6 +165,8 @@ def _build_default_config() -> dict:
         # 存储与清理：日志轮转固定 10MB×5；正文 HTML 与文章缓存按天数清理，Markdown 文档永久保留
         "storage": {"keep_body_days": 365, "keep_cache_days": 180,
                     "backup_keep": 10, "vacuum_min_mb": 50, "vacuum_days": 7},
+        # 本机知识库：单文件 / 单个来源文件夹的默认软上限；硬上限在 KnowledgeStore 内限制
+        "knowledge": {"file_mb": 200, "folder_gb": 10, "folder_files": 10000},
         # 局域网多端：同一邮箱共用一套邮件账本，同封邮件只发一次；设备名默认取主机名
         "sync": {"auto_sync": False, "mail_dedupe": True, "device_name": ""},
         # 多平台中心：逐平台启用开关；关闭只隐藏入口，不清登录 Cookie
@@ -352,6 +354,14 @@ def _validate(cfg: dict):
         v = st.get(key, st_defaults[key])
         if not isinstance(v, int) or not (lo <= v <= hi):
             raise ConfigError("存储清理参数 %s 必须为 %d–%d 的整数" % (key, lo, hi))
+    kn = cfg.get("knowledge") or {}
+    if not isinstance(kn, dict):
+        raise ConfigError("知识库容量配置必须是对象")
+    for key, lo, hi, default in (("file_mb", 1, 500, 200), ("folder_gb", 1, 20, 10),
+                                 ("folder_files", 1, 30000, 10000)):
+        v = kn.get(key, default)
+        if not isinstance(v, int) or not (lo <= v <= hi):
+            raise ConfigError("知识库容量 %s 必须为 %d–%d 的整数" % (key, lo, hi))
     sy = cfg.get("sync") or {}
     if not isinstance(sy.get("auto_sync", False), bool):
         raise ConfigError("局域网自动同步开关必须为布尔值")
@@ -399,6 +409,7 @@ class ConfigStore:
         nested_defaults = {
             "deepseek": {"reserved_calls_for_daily": 6, "reserved_tokens_for_daily": 30000},
             "storage": {"backup_keep": 10, "vacuum_min_mb": 50, "vacuum_days": 7},
+            "knowledge": {"file_mb": 200, "folder_gb": 10, "folder_files": 10000},
             "daily_all": {"catchup_days": 2},
         }
         for section, defaults in nested_defaults.items():

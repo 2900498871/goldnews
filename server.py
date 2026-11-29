@@ -157,7 +157,8 @@ class Instance:
         self.ui_prefs = UIPrefs(self.data_dir)
         self.work = WorkStore(self.db, self.data_dir, self.pipeline.ai,
                               self.pipeline.mailer, self.log)
-        self.knowledge = KnowledgeStore(self.data_dir, self.pipeline.ai)
+        self.knowledge = KnowledgeStore(self.data_dir, self.pipeline.ai,
+                                        limits_provider=lambda: self.cfg.get().get("knowledge", {}))
         self.games = GameStore(self.db, self.data_dir, self.log)
         self.assistant = AssistantStore(self.db, self.pipeline.ai, self.knowledge)
         self.clipboard_watcher = ClipboardWatcher(self.work, self.log)
@@ -211,10 +212,23 @@ class Instance:
         if m:
             return self.work.get_workflow(int(m.group(1)))
         if p == "/api/knowledge/docs":
-            return {"ok": True, "docs": self.knowledge.list_docs(qq.get("collection") or ""),
+            res = self.knowledge.list_docs(qq.get("collection") or "", qq.get("status") or "",
+                                           qq.get("q") or "", qq.get("type") or "",
+                                           int(qq.get("limit") or 100), int(qq.get("offset") or 0))
+            return {"ok": True, "docs": res["docs"], "total": res["total"],
                     "collections": self.knowledge.collections()}
+        if p == "/api/knowledge/sources":
+            return {"ok": True, "sources": self.knowledge.list_sources()}
+        if p == "/api/knowledge/preflight":
+            return self.knowledge.preflight_folder(
+                qq.get("path") or "", qq.get("recursive", "1") not in ("0", "false", "False", "no", "off"),
+                [x for x in (qq.get("exclude") or "").split("|") if x])
+        m = re.match(r"^/api/knowledge/jobs/([0-9a-f]+)$", p)
+        if m:
+            return self.knowledge.job(m.group(1))
         if p == "/api/knowledge/search":
-            return {"ok": True, "hits": self.knowledge.search(qq.get("q") or "", int(qq.get("limit") or 8))}
+            return {"ok": True, "hits": self.knowledge.search(
+                qq.get("q") or "", int(qq.get("limit") or 8), qq.get("collection") or "")}
         if p == "/api/knowledge/collections":
             return {"ok": True, "collections": self.knowledge.collections()}
         if p == "/api/games":
@@ -302,8 +316,34 @@ class Instance:
             return self.work.run_workflow(int(m.group(1)), str(b.get("node_id") or ""))
         if p == "/api/knowledge/import":
             return self.knowledge.import_file(str(b.get("path") or ""), str(b.get("collection") or "我的文档"))
+        if p == "/api/knowledge/sources":
+            return self.knowledge.start_scan(
+                str(b.get("path") or ""), str(b.get("collection") or "我的文档"),
+                bool(b.get("recursive", True)),
+                b.get("exclude") if isinstance(b.get("exclude"), list) else [],
+                str(b.get("name") or ""))
+        m = re.match(r"^/api/knowledge/sources/(\d+)/scan$", p)
+        if m:
+            with self.knowledge._conn() as c:
+                r = c.execute("SELECT * FROM knowledge_source WHERE id=?", (int(m.group(1)),)).fetchone()
+            if not r:
+                return {"ok": False, "message": "来源文件夹不存在"}
+            return self.knowledge.start_scan(r["path"], r["collection"], bool(r["recursive"]),
+                                             json.loads(r["exclude_json"] or "[]"), r["name"])
+        m = re.match(r"^/api/knowledge/sources/(\d+)/remove$", p)
+        if m:
+            return self.knowledge.remove_source(int(m.group(1)))
+        if p == "/api/knowledge/collections":
+            return self.knowledge.add_collection(str(b.get("name") or ""))
+        m = re.match(r"^/api/knowledge/jobs/([0-9a-f]+)/cancel$", p)
+        if m:
+            return self.knowledge.cancel_job(m.group(1))
+        m = re.match(r"^/api/knowledge/docs/(\d+)/reindex$", p)
+        if m:
+            return self.knowledge.reindex_doc(int(m.group(1)))
         if p == "/api/knowledge/ask":
-            return self.knowledge.ask(str(b.get("question") or ""), int(b.get("top_k") or 5))
+            return self.knowledge.ask(str(b.get("question") or ""), int(b.get("top_k") or 5),
+                                      str(b.get("collection") or ""))
         m = re.match(r"^/api/knowledge/docs/(\d+)$", p)
         if m:
             return self.knowledge.delete_doc(int(m.group(1)))
@@ -621,9 +661,8 @@ def make_handler(inst: Instance):
                         return _json(self, inst.sync.push_platforms(
                             str(body.get("peer_id") or ""), body.get("platforms") or []))
                     if p == "/api/sync/discover":
-                        inst.sync._broadcast()
-                        return _json(self, {"ok": True,
-                                            "discovered": inst.sync.public_status().get("discovered", [])})
+                        return _json(self, inst.sync.discover(
+                            str(body.get("subnets") or "")))
                     return _json(self, {"ok": False, "message": "未知同步操作"}, 404)
                 if p.startswith("/api/platforms/"):
                     from engine.platforms import (logout_local, clear_local,

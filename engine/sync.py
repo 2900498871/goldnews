@@ -10,8 +10,11 @@
 from __future__ import annotations
 
 import base64
+import concurrent.futures
 import hashlib
 import hmac
+import http.client
+import ipaddress
 import json
 import os
 import re
@@ -33,6 +36,9 @@ DISCOVERY_PORT = 45870
 P2P_PORT_BASE = 45871
 PAIR_TTL = 300
 ONLINE_SECONDS = 45
+OFFLINE_FAILURES = 2
+P2P_SCAN_PORTS = 4
+MAX_SCAN_HOSTS = 1024
 FULL_SYNC_MAX_BYTES = 512 * 1024 * 1024
 FULL_SYNC_SECTIONS = ("news", "articles", "prices", "tasks", "signals",
                       "reports", "history", "logs", "documents")
@@ -136,6 +142,37 @@ def _local_ip() -> str:
             return "127.0.0.1"
 
 
+def _local_ipv4s() -> list[str]:
+    """本机全部可用 IPv4，包含普通网卡和蒲公英等虚拟网卡。"""
+    out = []
+    try:
+        hostname = socket.gethostname()
+        for ip in socket.gethostbyname_ex(hostname)[2]:
+            if ip and not ip.startswith("127.") and not ip.startswith("169.254."):
+                out.append(ip)
+    except Exception:
+        pass
+    try:
+        ip = _local_ip()
+        if ip and not ip.startswith("127.") and ip not in out:
+            out.append(ip)
+    except Exception:
+        pass
+    return out
+
+
+def _local_subnets() -> list[str]:
+    nets = []
+    for ip in _local_ipv4s():
+        try:
+            net = ipaddress.ip_network(ip + "/24", strict=False)
+            if str(net) not in nets:
+                nets.append(str(net))
+        except ValueError:
+            pass
+    return nets
+
+
 class _P2PHandler(BaseHTTPRequestHandler):
     service = None
 
@@ -194,6 +231,14 @@ class _P2PHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             path = urllib.parse.urlsplit(self.path).path
+            if path == "/p2p/v1/ping":
+                svc = self.service
+                return self._reply({
+                    "ok": True, "gd": "gd_ping", "id": svc.instance_id,
+                    "name": svc.device_name(), "p2p_port": svc.p2p_port,
+                    "email_masked": svc._mail_info().get("email_masked") or "",
+                    "auto_sync": svc.auto_sync, "time": iso_bj(),
+                })
             if path == "/p2p/v1/status":
                 peer = self.service.verify_request("GET", self.path, b"", self.headers)
                 if not peer:
@@ -350,6 +395,10 @@ class SyncService:
                     p.setdefault("online", False)
                     p.setdefault("auto_sync", False)
                     p.setdefault("mail_dedupe", False)
+                    # 重启后不沿用上次失败轮询的时间，先按离线处理，等第一次握手成功再上线
+                    p["last_ok"] = 0.0
+                    p["last_check"] = 0.0
+                    p["fail_count"] = 0
                     self.peers[str(p["id"])] = p
         except (OSError, ValueError):
             self.peers = {}
@@ -381,13 +430,17 @@ class SyncService:
             "mail_dedupe": bool(p.get("mail_dedupe")),
             "online": self._online(p),
             "last_seen": p.get("last_seen") or "",
+            "last_check": p.get("last_check") or "",
+            "last_error": p.get("last_error") or "",
             "paired_at": p.get("paired_at") or "",
             "self": False,
         }
 
     def _online(self, p: dict) -> bool:
         try:
-            return (time.time() - float(p.get("last_poll") or 0)) < ONLINE_SECONDS
+            if int(p.get("fail_count") or 0) >= OFFLINE_FAILURES:
+                return False
+            return (time.time() - float(p.get("last_ok") or 0)) < ONLINE_SECONDS
         except (TypeError, ValueError):
             return False
 
@@ -406,16 +459,7 @@ class SyncService:
             peers = [self._peer_public(p) for p in self.peers.values()]
         peers.sort(key=lambda x: (not x.get("online"), x.get("name") or ""))
         online = sum(1 for p in peers if p.get("online"))
-        discovered = []
-        now = time.time()
-        with self.lock:
-            for d in self.discovered.values():
-                if now - float(d.get("seen") or 0) > 35:
-                    continue
-                if d.get("id") in self.peers:
-                    continue
-                discovered.append({k: d.get(k) for k in
-                                   ("id", "name", "ip", "p2p_port", "email_masked")})
+        discovered = self._discovered_public()
         return {
             "ok": True, "device_name": self.device_name(), "instance_id": self.instance_id,
             "local_ip": _local_ip(), "p2p_port": self.p2p_port,
@@ -427,6 +471,109 @@ class SyncService:
             "pair_code": self.pair_code if time.time() < self.pair_expire else "",
             "rows": [me] + peers, "discovered": discovered,
         }
+
+    def _discovered_public(self) -> list[dict]:
+        out = []
+        now = time.time()
+        with self.lock:
+            for d in self.discovered.values():
+                if now - float(d.get("seen") or 0) > 60:
+                    continue
+                if d.get("id") in self.peers:
+                    continue
+                out.append({k: d.get(k) for k in
+                            ("id", "name", "ip", "p2p_port", "email_masked", "source")})
+        out.sort(key=lambda x: (x.get("name") or "", x.get("ip") or ""))
+        return out
+
+    def _probe_ping(self, host: str, port: int) -> dict | None:
+        """未配对设备只读探测：不携带密钥，只取公开的配对信息。"""
+        conn = None
+        try:
+            conn = http.client.HTTPConnection(host, int(port), timeout=0.3)
+            conn.request("GET", "/p2p/v1/ping", headers={"Connection": "close"})
+            resp = conn.getresponse()
+            if resp.status != 200:
+                return None
+            obj = json.loads(resp.read(4096).decode("utf-8", "replace"))
+        except Exception:
+            return None
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        if not isinstance(obj, dict) or not obj.get("ok") or obj.get("gd") != "gd_ping":
+            return None
+        pid = str(obj.get("id") or "")
+        if not pid or pid == self.instance_id:
+            return None
+        return {"id": pid, "name": str(obj.get("name") or "未命名设备")[:40],
+                "ip": host, "p2p_port": int(obj.get("p2p_port") or port),
+                "email_masked": str(obj.get("email_masked") or "")}
+
+    def discover(self, subnets="") -> dict:
+        if not self.auto_sync:
+            return {"ok": False, "message": "请先打开本机的自动同步，再搜索设备"}
+        self._broadcast()
+        scan = self._scan_subnets(subnets)
+        return {"ok": True, "discovered": self._discovered_public(), "scan": scan}
+
+    def _scan_subnets(self, subnets="") -> dict:
+        """扫描本机各网卡所在 /24；蒲公英等虚拟网卡会自动包含。
+        subnets 可额外传入逗号分隔的网段，例如 10.168.1.0/24。"""
+        nets = list(_local_subnets())
+        for part in re.split(r"[,，;；\s]+", str(subnets or "")):
+            part = part.strip()
+            if not part:
+                continue
+            try:
+                net = ipaddress.ip_network(part if "/" in part else part + "/24", strict=False)
+                if net.version != 4:
+                    continue
+                if net.num_addresses > 1024:
+                    continue
+                if str(net) not in nets:
+                    nets.append(str(net))
+            except ValueError:
+                continue
+        local_ips = set(_local_ipv4s())
+        hosts = []
+        for n in nets:
+            try:
+                net = ipaddress.ip_network(n)
+            except ValueError:
+                continue
+            for ip in net.hosts():
+                h = str(ip)
+                if h in local_ips or h in hosts:
+                    continue
+                hosts.append(h)
+                if len(hosts) >= MAX_SCAN_HOSTS:
+                    break
+            if len(hosts) >= MAX_SCAN_HOSTS:
+                break
+        ports = list(range(P2P_PORT_BASE, P2P_PORT_BASE + P2P_SCAN_PORTS))
+        if self.p2p_port not in ports:
+            ports.append(self.p2p_port)
+        tasks = [(h, p) for h in hosts for p in ports]
+        found = []
+        if tasks:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=96) as pool:
+                futs = [pool.submit(self._probe_ping, h, p) for h, p in tasks]
+                for fut in concurrent.futures.as_completed(futs):
+                    try:
+                        item = fut.result()
+                    except Exception:
+                        item = None
+                    if item:
+                        found.append(item)
+        with self.lock:
+            for item in found:
+                self.discovered[item["id"]] = dict(item, seen=time.time(), source="tcp")
+        return {"subnets": nets, "hosts": len(hosts), "ports": len(ports),
+                "found": len(found), "truncated": len(hosts) >= MAX_SCAN_HOSTS}
 
     # ---------- 启动 / 停止 ----------
     def start(self):
@@ -526,18 +673,29 @@ class SyncService:
         payload = {"gd": "gd_disc", "id": self.instance_id, "name": self.device_name(),
                    "p2p_port": self.p2p_port, "email_masked": self._mail_info()["email_masked"]}
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        try:
-            self._udp.sendto(data, ("255.255.255.255", DISCOVERY_PORT + max(0, self.main_port - 8765)))
-        except OSError:
-            pass
+        targets = ["255.255.255.255"]
+        for ip in _local_ipv4s():
+            try:
+                net = ipaddress.ip_network(ip + "/24", strict=False)
+                b = str(net.broadcast_address)
+                if b not in targets:
+                    targets.append(b)
+            except ValueError:
+                pass
+        for target in targets:
+            try:
+                self._udp.sendto(data, (target, DISCOVERY_PORT + max(0, self.main_port - 8765)))
+            except OSError:
+                pass
 
     def _maintain_loop(self):
-        while not self._stop.wait(8):
+        while not self._stop.is_set():
             try:
                 self.refresh_peers()
                 self._broadcast()
             except Exception:
                 pass
+            self._stop.wait(8)
 
     # ---------- HTTP 调用与签名 ----------
     def _sign(self, secret: str, method: str, path: str, body: bytes, ts: str, nonce: str) -> str:
@@ -963,7 +1121,8 @@ class SyncService:
             "recipients_fp": str(body.get("recipients_fp") or ""),
             "auto_sync": bool(body.get("auto_sync")),
             "mail_dedupe": bool(body.get("mail_dedupe")),
-            "paired_at": iso_bj(), "last_seen": iso_bj(), "last_poll": time.time(),
+            "paired_at": iso_bj(), "last_seen": iso_bj(),
+            "last_ok": time.time(), "last_check": time.time(), "fail_count": 0,
         }
         with self.lock:
             self.peers[pid] = p
@@ -1005,7 +1164,8 @@ class SyncService:
             "recipients_fp": str(me.get("recipients_fp") or ""),
             "auto_sync": bool(me.get("auto_sync")),
             "mail_dedupe": bool(me.get("mail_dedupe")),
-            "paired_at": iso_bj(), "last_seen": iso_bj(), "last_poll": time.time(),
+            "paired_at": iso_bj(), "last_seen": iso_bj(),
+            "last_ok": time.time(), "last_check": time.time(), "fail_count": 0,
         }
         with self.lock:
             self.peers[pid] = p
@@ -1030,7 +1190,8 @@ class SyncService:
             targets = list(self.peers.values())
         changed = False
         for p in targets:
-            if not force and (time.time() - float(p.get("last_poll") or 0) < 10):
+            now = time.time()
+            if not force and (now - float(p.get("last_check") or 0) < 10):
                 continue
             status, obj = self._request("GET", p.get("host") or "", int(p.get("p2p_port") or P2P_PORT_BASE),
                                         "/p2p/v1/status", peer=p, timeout=3)
@@ -1044,11 +1205,15 @@ class SyncService:
                 p["mail_dedupe"] = bool(obj.get("mail_dedupe"))
                 p["p2p_port"] = int(obj.get("p2p_port") or p.get("p2p_port") or P2P_PORT_BASE)
                 p["last_seen"] = obj.get("time") or iso_bj()
-                p["last_poll"] = time.time()
+                p["last_ok"] = now
+                p["last_check"] = now
+                p["fail_count"] = 0
+                p["last_error"] = ""
                 changed = True
             else:
-                p["last_poll"] = time.time()
-                p["last_seen"] = p.get("last_seen") or ""
+                p["last_check"] = now
+                p["fail_count"] = int(p.get("fail_count") or 0) + 1
+                p["last_error"] = str(obj.get("message") or "连接失败")[:120]
                 changed = True
         if changed:
             self._save_peers()

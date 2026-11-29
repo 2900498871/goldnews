@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import copy
+import fnmatch
 import hashlib
 import html
 import json
@@ -875,13 +876,26 @@ class ClipboardWatcher:
 # ---------------- 知识库 ----------------
 
 class KnowledgeStore:
-    def __init__(self, data_dir: str, analyzer=None):
+    SUPPORTED_EXTS = (".txt", ".md", ".markdown", ".csv", ".log", ".html", ".htm", ".docx", ".pdf")
+    DEFAULT_FILE_MB = 200
+    MAX_FILE_MB = 500
+    DEFAULT_FOLDER_GB = 10
+    DEFAULT_FOLDER_FILES = 10000
+    MAX_FOLDER_GB = 20
+    MAX_FOLDER_FILES = 30000
+    DEFAULT_EXCLUDES = (".git", "node_modules", "__pycache__", ".venv", "venv",
+                        "$RECYCLE.BIN", "System Volume Information")
+
+    def __init__(self, data_dir: str, analyzer=None, limits_provider=None):
         self.data_dir = data_dir
+        self.limits_provider = limits_provider
         self.root = os.path.join(data_dir, "knowledge")
         os.makedirs(self.root, exist_ok=True)
         self.path = os.path.join(data_dir, "knowledge.db")
         self.analyzer = analyzer
         self.lock = threading.Lock()
+        self.jobs = {}
+        self.jobs_lock = threading.Lock()
         with sqlite3.connect(self.path) as c:
             c.executescript("""
             CREATE TABLE IF NOT EXISTS knowledge_collection(
@@ -892,23 +906,96 @@ class KnowledgeStore:
             CREATE TABLE IF NOT EXISTS knowledge_chunk(
               id INTEGER PRIMARY KEY AUTOINCREMENT, doc_id INTEGER, idx INTEGER, page INTEGER,
               text TEXT);
+            CREATE TABLE IF NOT EXISTS knowledge_source(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, path TEXT UNIQUE, collection TEXT,
+              recursive INTEGER DEFAULT 1, exclude_json TEXT DEFAULT '[]', mode TEXT DEFAULT 'reference',
+              auto_watch INTEGER DEFAULT 0, watch_interval INTEGER DEFAULT 60,
+              created_at TEXT, last_scan_at TEXT, last_result_json TEXT DEFAULT '{}');
             CREATE INDEX IF NOT EXISTS idx_kchunk_doc ON knowledge_chunk(doc_id);
             """)
+            cols = {r[1] for r in c.execute("PRAGMA table_info(knowledge_doc)").fetchall()}
+            for name, ddl in (
+                    ("source_id", "INTEGER DEFAULT 0"), ("rel_path", "TEXT DEFAULT ''"),
+                    ("file_type", "TEXT DEFAULT ''"), ("sha256", "TEXT DEFAULT ''"),
+                    ("mtime", "REAL DEFAULT 0"), ("error", "TEXT DEFAULT ''"),
+                    ("updated_at", "TEXT DEFAULT ''")):
+                if name not in cols:
+                    c.execute("ALTER TABLE knowledge_doc ADD COLUMN %s %s" % (name, ddl))
+            c.execute("CREATE INDEX IF NOT EXISTS idx_kdoc_source ON knowledge_doc(source_id)")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_kdoc_status ON knowledge_doc(status)")
             c.execute("INSERT OR IGNORE INTO knowledge_collection(name,created_at) VALUES('我的文档',?)", (iso_bj(),))
             c.commit()
+            try:
+                c.execute("PRAGMA journal_mode=WAL")
+            except sqlite3.DatabaseError:
+                pass
+
+    def _limits(self) -> tuple[int, int, int]:
+        """返回（单文件 MB、来源文件夹 GB、来源文件数），按硬上限夹紧。"""
+        raw = {}
+        if callable(self.limits_provider):
+            try:
+                raw = self.limits_provider() or {}
+            except Exception:
+                raw = {}
+        def pick(key, default, hard):
+            try:
+                return max(1, min(int(hard), int((raw or {}).get(key) or default)))
+            except (TypeError, ValueError):
+                return default
+        return (pick("file_mb", self.DEFAULT_FILE_MB, self.MAX_FILE_MB),
+                pick("folder_gb", self.DEFAULT_FOLDER_GB, self.MAX_FOLDER_GB),
+                pick("folder_files", self.DEFAULT_FOLDER_FILES, self.MAX_FOLDER_FILES))
 
     def _conn(self):
         c = sqlite3.connect(self.path, timeout=15)
         c.row_factory = sqlite3.Row
         return c
 
-    def list_docs(self, collection: str = "") -> list[dict]:
+    def list_docs(self, collection: str = "", status: str = "", q: str = "",
+                  file_type: str = "", limit: int = 100, offset: int = 0) -> dict:
+        where = []
+        args = []
+        if collection:
+            where.append("collection=?")
+            args.append(collection)
+        if status:
+            where.append("status=?")
+            args.append(status)
+        if file_type:
+            where.append("file_type=?")
+            args.append(file_type)
+        if q:
+            where.append("(title LIKE ? OR rel_path LIKE ? OR path LIKE ?)")
+            args.extend(["%" + q + "%", "%" + q + "%", "%" + q + "%"])
+        where_sql = (" WHERE " + " AND ".join(where)) if where else ""
+        limit = max(1, min(500, int(limit or 100)))
+        offset = max(0, int(offset or 0))
         with self._conn() as c:
-            if collection:
-                rows = c.execute("SELECT * FROM knowledge_doc WHERE collection=? ORDER BY id DESC", (collection,)).fetchall()
-            else:
-                rows = c.execute("SELECT * FROM knowledge_doc ORDER BY id DESC").fetchall()
-            return [dict(r) for r in rows]
+            total = c.execute("SELECT COUNT(*) n FROM knowledge_doc" + where_sql, args).fetchone()["n"]
+            rows = c.execute("SELECT * FROM knowledge_doc" + where_sql +
+                             " ORDER BY id DESC LIMIT ? OFFSET ?", args + [limit, offset]).fetchall()
+            docs = []
+            for r in rows:
+                d = dict(r)
+                if int(d.get("source_id") or 0) and d.get("status") in ("ready", "stale"):
+                    try:
+                        if not os.path.isfile(d.get("path") or ""):
+                            d["status"] = "missing"
+                            d["error"] = "源文件不存在"
+                            c.execute("UPDATE knowledge_doc SET status='missing',error=?,updated_at=? WHERE id=?",
+                                      (d["error"], iso_bj(), d["id"]))
+                        elif (int(d.get("size") or 0) != os.path.getsize(d["path"]) or
+                              abs(float(d.get("mtime") or 0) - os.path.getmtime(d["path"])) >= 0.001):
+                            d["status"] = "stale"
+                            d["error"] = "源文件已变更，建议重新扫描"
+                            c.execute("UPDATE knowledge_doc SET status='stale',error=?,updated_at=? WHERE id=?",
+                                      (d["error"], iso_bj(), d["id"]))
+                    except OSError:
+                        pass
+                docs.append(d)
+            c.commit()
+            return {"docs": docs, "total": total}
 
     def collections(self) -> list[str]:
         with self._conn() as c:
@@ -918,29 +1005,480 @@ class KnowledgeStore:
         name = str(name or "").strip()
         if not name:
             return {"ok": False, "message": "集合名不能为空"}
+        if re.search(r'[\\/:*?"<>|]', name):
+            return {"ok": False, "message": "集合名不能包含路径字符"}
         with self._conn() as c:
             c.execute("INSERT OR IGNORE INTO knowledge_collection(name,created_at) VALUES(?,?)", (name, iso_bj()))
             c.commit()
         return {"ok": True}
 
+    # ---------- 文件夹引用 ----------
+
+    def _validate_folder(self, path: str) -> tuple[str, str]:
+        p = os.path.abspath(str(path or "").strip())
+        if not os.path.isdir(p):
+            return p, "文件夹不存在"
+        if os.path.splitdrive(p)[1] in ("\\", "/"):
+            return p, "不能直接扫描盘符根目录，请选择具体资料文件夹"
+        parts = [x.lower() for x in p.replace("/", "\\").split("\\") if x]
+        forbidden = {"windows", "system32", "program files", "program files (x86)", "programdata",
+                     "$recycle.bin", "system volume information", "appdata"}
+        if any(x in forbidden for x in parts):
+            return p, "不能扫描 Windows、Program Files、AppData 等系统目录"
+        if not os.access(p, os.R_OK):
+            return p, "文件夹不可读"
+        return p, ""
+
+    def _is_excluded(self, rel: str, excludes: list[str]) -> bool:
+        rel = str(rel or "").replace("/", "\\")
+        parts = rel.split("\\")
+        if any(x.startswith(".") or x in self.DEFAULT_EXCLUDES for x in parts):
+            return True
+        low = rel.lower()
+        for pat in excludes or []:
+            pat = str(pat or "").strip()
+            if not pat:
+                continue
+            if fnmatch.fnmatch(low, pat.lower()) or fnmatch.fnmatch(os.path.basename(low), pat.lower()):
+                return True
+        return False
+
+    def _walk_folder(self, root: str, recursive: bool, excludes: list[str]):
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            dirnames[:] = [d for d in dirnames if not self._is_excluded(
+                os.path.relpath(os.path.join(dirpath, d), root), excludes)]
+            if not recursive:
+                dirnames[:] = []
+            for fn in filenames:
+                abspath = os.path.join(dirpath, fn)
+                if os.path.islink(abspath):
+                    continue
+                rel = os.path.relpath(abspath, root)
+                if self._is_excluded(rel, excludes):
+                    continue
+                yield abspath, rel
+
+    def preflight_folder(self, path: str, recursive: bool = True, excludes=None) -> dict:
+        excludes = excludes if isinstance(excludes, list) else []
+        p, err = self._validate_folder(path)
+        if err:
+            return {"ok": False, "message": err}
+        total = supported = unsupported = too_large = 0
+        size = 0
+        file_mb, folder_gb, folder_files = self._limits()
+        per_file = file_mb * 1024 * 1024
+        try:
+            for abspath, rel in self._walk_folder(p, bool(recursive), excludes):
+                try:
+                    fsize = os.path.getsize(abspath)
+                except OSError:
+                    continue
+                total += 1
+                size += fsize
+                if os.path.splitext(abspath)[1].lower() in self.SUPPORTED_EXTS:
+                    supported += 1
+                    if fsize > per_file:
+                        too_large += 1
+                else:
+                    unsupported += 1
+                if total > self.MAX_FOLDER_FILES or size > self.MAX_FOLDER_GB * 1024 ** 3:
+                    break
+        except Exception as e:
+            return {"ok": False, "message": "预检失败：%s" % str(e)[:160]}
+        max_size = folder_gb * 1024 ** 3
+        over = total > folder_files or size > max_size
+        confirm = total > 500 or size > 500 * 1024 ** 2 or supported > 100
+        return {
+            "ok": True, "path": p, "files": total, "supported": supported,
+            "unsupported": unsupported, "too_large": too_large, "size": size,
+            "requires_confirm": confirm, "over_limit": over,
+            "limits": {"file_mb": file_mb, "folder_gb": folder_gb, "folder_files": folder_files},
+            "message": ("文件数或总大小超过默认上限（%d 个 / %dGB）" % (
+                folder_files, folder_gb)) if over else ""
+        }
+
+    def list_sources(self) -> list[dict]:
+        with self._conn() as c:
+            rows = c.execute("SELECT * FROM knowledge_source ORDER BY id DESC").fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                try:
+                    d["exclude"] = json.loads(d.get("exclude_json") or "[]")
+                except Exception:
+                    d["exclude"] = []
+                try:
+                    d["last_result"] = json.loads(d.get("last_result_json") or "{}")
+                except Exception:
+                    d["last_result"] = {}
+                stats = c.execute("SELECT COUNT(*) n, "
+                                  "SUM(CASE WHEN status='ready' THEN 1 ELSE 0 END) ready, "
+                                  "SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) failed, "
+                                  "SUM(CASE WHEN status='skipped' THEN 1 ELSE 0 END) skipped, "
+                                  "SUM(CASE WHEN status='missing' THEN 1 ELSE 0 END) missing "
+                                  "FROM knowledge_doc WHERE source_id=?", (d["id"],)).fetchone()
+                d["docs"] = stats["n"] or 0
+                d["ready"] = stats["ready"] or 0
+                d["failed"] = stats["failed"] or 0
+                d["skipped"] = stats["skipped"] or 0
+                d["missing"] = stats["missing"] or 0
+                out.append(d)
+            return out
+
+    def _job_copy(self, job: dict) -> dict:
+        return {k: v for k, v in job.items() if not k.startswith("_")}
+
+    def job(self, job_id: str) -> dict:
+        with self.jobs_lock:
+            job = self.jobs.get(str(job_id or ""))
+            if not job:
+                return {"ok": False, "message": "扫描任务不存在"}
+            return {"ok": True, "job": self._job_copy(job)}
+
+    def cancel_job(self, job_id: str) -> dict:
+        with self.jobs_lock:
+            job = self.jobs.get(str(job_id or ""))
+            if not job:
+                return {"ok": False, "message": "扫描任务不存在"}
+            if job.get("status") in ("done", "failed", "cancelled"):
+                return {"ok": True, "message": "任务已结束"}
+            job["cancel"] = True
+            job["phase"] = "正在取消"
+            return {"ok": True, "message": "已请求取消"}
+
+    def start_scan(self, path: str, collection: str = "我的文档", recursive: bool = True,
+                   excludes=None, name: str = "") -> dict:
+        p, err = self._validate_folder(path)
+        if err:
+            return {"ok": False, "message": err}
+        pre = self.preflight_folder(p, recursive, excludes)
+        if not pre.get("ok"):
+            return pre
+        if pre.get("over_limit"):
+            return {"ok": False, "message": pre.get("message") or "超过默认扫描上限"}
+        collection = str(collection or "").strip() or "我的文档"
+        self.add_collection(collection)
+        excludes = [str(x).strip() for x in (excludes or []) if str(x).strip()]
+        name = str(name or "").strip() or os.path.basename(p.rstrip("\\/"))
+        with self.jobs_lock:
+            running = [j for j in self.jobs.values() if j.get("status") in ("queued", "scanning")]
+            if running:
+                return {"ok": False, "message": "已有扫描任务在运行，请等待完成或先取消"}
+            with self._conn() as c:
+                src = c.execute("SELECT * FROM knowledge_source WHERE path=?", (p,)).fetchone()
+                if src:
+                    sid = src["id"]
+                    c.execute("UPDATE knowledge_source SET name=?,collection=?,recursive=?,exclude_json=? WHERE id=?",
+                              (name, collection, 1 if recursive else 0, json.dumps(excludes, ensure_ascii=False), sid))
+                else:
+                    cur = c.execute("INSERT INTO knowledge_source(name,path,collection,recursive,exclude_json,mode,created_at) "
+                                    "VALUES(?,?,?,?,?,'reference',?)",
+                                    (name, p, collection, 1 if recursive else 0,
+                                     json.dumps(excludes, ensure_ascii=False), iso_bj()))
+                    sid = cur.lastrowid
+                c.commit()
+            job_id = uuid.uuid4().hex
+            job = {
+                "id": job_id, "source_id": sid, "path": p, "name": name, "collection": collection,
+                "status": "queued", "phase": "等待扫描", "total": pre.get("supported", 0),
+                "processed": 0, "added": 0, "updated": 0, "unchanged": 0, "skipped": 0,
+                "failed": 0, "missing": 0, "errors": [], "message": "",
+                "started_at": iso_bj(), "finished_at": "", "cancel": False,
+                "_recursive": bool(recursive), "_excludes": excludes,
+            }
+            self.jobs[job_id] = job
+        threading.Thread(target=self._scan_worker, args=(job_id,), daemon=True).start()
+        return {"ok": True, "job_id": job_id, "source_id": sid, "message": "已开始扫描"}
+
+    def _scan_set(self, job_id: str, **kw):
+        with self.jobs_lock:
+            job = self.jobs.get(job_id)
+            if job:
+                job.update(kw)
+
+    def _scan_error(self, job_id: str, path: str, reason: str):
+        with self.jobs_lock:
+            job = self.jobs.get(job_id)
+            if job and len(job["errors"]) < 50:
+                job["errors"].append({"path": path, "reason": str(reason)[:200]})
+
+    def _scan_worker(self, job_id: str):
+        with self.jobs_lock:
+            job = self.jobs.get(job_id)
+            if not job:
+                return
+            job["status"] = "scanning"
+            job["phase"] = "枚举文件"
+            src_id = job["source_id"]
+            root = job["path"]
+            recursive = job["_recursive"]
+            excludes = job["_excludes"]
+        try:
+            if shutil.disk_usage(self.data_dir).free < 2 * 1024 ** 3:
+                self._scan_set(job_id, status="failed", phase="已停止",
+                               message="磁盘可用空间低于 2GB，扫描已停止", finished_at=iso_bj())
+                return
+            file_mb, folder_gb, folder_files = self._limits()
+            files = []
+            total_size = 0
+            for abspath, rel in self._walk_folder(root, recursive, excludes):
+                files.append((abspath, rel))
+                try:
+                    total_size += os.path.getsize(abspath)
+                except OSError:
+                    pass
+                if len(files) > self.MAX_FOLDER_FILES or total_size > self.MAX_FOLDER_GB * 1024 ** 3:
+                    break
+            if len(files) > folder_files or total_size > folder_gb * 1024 ** 3:
+                self._scan_set(job_id, status="failed", phase="已停止",
+                               message="文件数或总大小超过上限（%d 个 / %dGB），可在设置页调大" % (
+                                   folder_files, folder_gb), finished_at=iso_bj())
+                return
+            self._scan_set(job_id, total=len(files), phase="解析并索引")
+            seen = set()
+            for abspath, rel in files:
+                cancelled = False
+                with self.jobs_lock:
+                    curjob = self.jobs.get(job_id)
+                    cancelled = bool(not curjob or curjob.get("cancel"))
+                    processed = int((curjob or {}).get("processed") or 0)
+                if processed and processed % 50 == 0:
+                    try:
+                        with self._conn() as cc:
+                            cc.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                            cc.commit()
+                    except sqlite3.DatabaseError:
+                        pass
+                    if shutil.disk_usage(self.data_dir).free < 2 * 1024 ** 3:
+                        self._scan_set(job_id, status="failed", phase="已停止",
+                                       message="磁盘可用空间低于 2GB，扫描已停止", finished_at=iso_bj())
+                        with self.jobs_lock:
+                            snapshot = self._job_copy(self.jobs.get(job_id) or {})
+                        self._finish_source_scan(src_id, snapshot)
+                        return
+                if cancelled:
+                    self._scan_set(job_id, status="cancelled", phase="已取消", finished_at=iso_bj())
+                    with self.jobs_lock:
+                        snapshot = self._job_copy(self.jobs.get(job_id) or {})
+                    self._finish_source_scan(src_id, snapshot)
+                    return
+                seen.add(rel.replace("/", "\\"))
+                ext = os.path.splitext(abspath)[1].lower()
+                try:
+                    size = os.path.getsize(abspath)
+                    mtime = os.path.getmtime(abspath)
+                except OSError:
+                    self._scan_add(job_id, "failed")
+                    self._scan_error(job_id, rel, "文件不可读")
+                    continue
+                if ext not in self.SUPPORTED_EXTS:
+                    self._scan_add(job_id, "skipped")
+                    continue
+                if size > file_mb * 1024 * 1024:
+                    self._scan_add(job_id, "skipped")
+                    self._scan_error(job_id, rel, "超过单文件 %dMB" % file_mb)
+                    self._save_doc(src_id, job["collection"], rel, abspath, size, mtime, "", ext,
+                                   "skipped", 0, [], "超过单文件 %dMB" % file_mb)
+                    continue
+                with self._conn() as c:
+                    old = c.execute("SELECT id,size,mtime,status FROM knowledge_doc "
+                                    "WHERE source_id=? AND rel_path=?", (src_id, rel)).fetchone()
+                if old and old["status"] == "ready" and int(old["size"] or 0) == size and abs(float(old["mtime"] or 0) - mtime) < 0.001:
+                    self._scan_add(job_id, "unchanged")
+                    continue
+                try:
+                    sha = self._sha256(abspath)
+                except Exception as e:
+                    self._scan_add(job_id, "failed")
+                    self._scan_error(job_id, rel, "计算哈希失败：%s" % str(e)[:80])
+                    continue
+                with self._conn() as c:
+                    dup = c.execute("SELECT id FROM knowledge_doc WHERE collection=? AND sha256=? AND status='ready' "
+                                    "AND id<>? LIMIT 1", (job["collection"], sha, old["id"] if old else 0)).fetchone()
+                if dup:
+                    self._scan_add(job_id, "skipped")
+                    self._scan_error(job_id, rel, "与集合内已有文档内容重复")
+                    continue
+                try:
+                    blocks, err = self._extract_blocks(abspath, time.time() + 120)
+                except Exception as e:
+                    blocks, err = [], "解析失败：%s: %s" % (type(e).__name__, str(e)[:120])
+                if err:
+                    self._scan_add(job_id, "failed")
+                    self._scan_error(job_id, rel, err)
+                    self._save_doc(src_id, job["collection"], rel, abspath, size, mtime, sha, ext, "failed", 0, [], err)
+                    continue
+                text_len = sum(len(t) for _, t in blocks)
+                if not text_len:
+                    reason = "没有提取到正文（扫描版 PDF 需 OCR）"
+                    self._scan_add(job_id, "failed")
+                    self._scan_error(job_id, rel, reason)
+                    self._save_doc(src_id, job["collection"], rel, abspath, size, mtime, sha, ext, "failed", 0, [], reason)
+                    continue
+                chunks = self._chunks(blocks)
+                self._save_doc(src_id, job["collection"], rel, abspath, size, mtime, sha, ext, "ready", text_len, chunks, "")
+                if old:
+                    self._scan_add(job_id, "updated")
+                else:
+                    self._scan_add(job_id, "added")
+            with self._conn() as c:
+                docs = c.execute("SELECT id,rel_path,status FROM knowledge_doc WHERE source_id=?", (src_id,)).fetchall()
+                missing = 0
+                for d in docs:
+                    rel = str(d["rel_path"] or "").replace("/", "\\")
+                    if rel not in seen and d["status"] != "missing":
+                        c.execute("UPDATE knowledge_doc SET status='missing',error='源文件不存在',updated_at=? WHERE id=?",
+                                  (iso_bj(), d["id"]))
+                        missing += 1
+                c.commit()
+            self._scan_set(job_id, missing=missing, status="done", phase="完成", finished_at=iso_bj())
+            self._finish_source_scan(src_id, self.jobs.get(job_id))
+        except Exception as e:
+            self._scan_set(job_id, status="failed", phase="失败", message="扫描失败：%s" % str(e)[:200],
+                           finished_at=iso_bj())
+            self._finish_source_scan(src_id, self.jobs.get(job_id))
+
+    def _scan_add(self, job_id: str, key: str):
+        with self.jobs_lock:
+            job = self.jobs.get(job_id)
+            if not job:
+                return
+            job[key] = int(job.get(key) or 0) + 1
+            job["processed"] = int(job.get("processed") or 0) + 1
+
+    def _finish_source_scan(self, sid: int, job: dict):
+        if not job:
+            return
+        result = {k: job.get(k) for k in
+                  ("status", "added", "updated", "unchanged", "skipped", "failed", "missing", "total")}
+        try:
+            with self._conn() as c:
+                c.execute("UPDATE knowledge_source SET last_scan_at=?,last_result_json=? WHERE id=?",
+                          (iso_bj(), json.dumps(result, ensure_ascii=False), sid))
+                c.commit()
+        except Exception:
+            pass
+
+    def remove_source(self, sid: int) -> dict:
+        with self.jobs_lock:
+            if any(j.get("source_id") == sid and j.get("status") in ("queued", "scanning")
+                   for j in self.jobs.values()):
+                return {"ok": False, "message": "该来源正在扫描，请先取消扫描"}
+        with self._conn() as c:
+            rows = c.execute("SELECT id FROM knowledge_doc WHERE source_id=?", (sid,)).fetchall()
+            ids = [r["id"] for r in rows]
+            if ids:
+                c.executemany("DELETE FROM knowledge_chunk WHERE doc_id=?", [(i,) for i in ids])
+                c.executemany("DELETE FROM knowledge_doc WHERE id=?", [(i,) for i in ids])
+            c.execute("DELETE FROM knowledge_source WHERE id=?", (sid,))
+            c.commit()
+        return {"ok": True, "removed": len(ids)}
+
+    def reindex_doc(self, did: int) -> dict:
+        with self._conn() as c:
+            row = c.execute("SELECT * FROM knowledge_doc WHERE id=?", (did,)).fetchone()
+        if not row:
+            return {"ok": False, "message": "文档不存在"}
+        if int(row["source_id"] or 0) == 0:
+            return self.import_file(row["path"], row["collection"])
+        path = row["path"]
+        if not os.path.isfile(path):
+            with self._conn() as c:
+                c.execute("UPDATE knowledge_doc SET status='missing',error='源文件不存在',updated_at=? WHERE id=?",
+                          (iso_bj(), did))
+                c.commit()
+            return {"ok": False, "message": "源文件不存在"}
+        try:
+            blocks, err = self._extract_blocks(path)
+        except Exception as e:
+            err = "解析失败：%s: %s" % (type(e).__name__, str(e)[:120])
+            blocks = []
+        if err:
+            with self._conn() as c:
+                c.execute("UPDATE knowledge_doc SET status='failed',error=?,updated_at=? WHERE id=?",
+                          (err, iso_bj(), did))
+                c.commit()
+            return {"ok": False, "message": err}
+        text_len = sum(len(t) for _, t in blocks)
+        if not text_len:
+            return {"ok": False, "message": "没有提取到正文"}
+        chunks = self._chunks(blocks)
+        self._save_doc(int(row["source_id"]), row["collection"], row["rel_path"], path, os.path.getsize(path),
+                       os.path.getmtime(path), self._sha256(path), row["file_type"],
+                       "ready", text_len, chunks, "")
+        return {"ok": True, "chars": text_len, "chunks": len(chunks)}
+
+    def _sha256(self, path: str) -> str:
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(chunk)
+        return h.hexdigest()
+
+    def _chunks(self, blocks) -> list[tuple[int, str]]:
+        if isinstance(blocks, str):
+            blocks = [(0, blocks)]
+        out = []
+        step, size = 700, 900
+        for page, text in blocks:
+            text = str(text or "").strip()
+            if not text:
+                continue
+            for i in range(0, len(text), step):
+                out.append((page, text[i:i + size]))
+                if i + size >= len(text):
+                    break
+        return out
+
+    def _save_doc(self, source_id: int, collection: str, rel_path: str, path: str, size: int, mtime: float,
+                  sha: str, file_type: str, status: str, chars: int,
+                  chunks: list[tuple[int, str]], error: str) -> int:
+        with self.lock, self._conn() as c:
+            old = c.execute("SELECT id FROM knowledge_doc WHERE source_id=? AND rel_path=?",
+                            (source_id, rel_path)).fetchone()
+            now = iso_bj()
+            if old:
+                did = old["id"]
+                c.execute("UPDATE knowledge_doc SET collection=?,title=?,path=?,size=?,status=?,chars=?,error=?,"
+                          "sha256=?,mtime=?,file_type=?,updated_at=? WHERE id=?",
+                          (collection, os.path.basename(path), path, size, status, chars, error,
+                           sha, mtime, file_type, now, did))
+            else:
+                cur = c.execute("INSERT INTO knowledge_doc(collection,title,path,size,status,chars,indexed_at,created_at,"
+                                "source_id,rel_path,file_type,sha256,mtime,updated_at,error) "
+                                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                                (collection, os.path.basename(path), path, size, status, chars,
+                                 now if status == "ready" else "", now, source_id, rel_path,
+                                 file_type, sha, mtime, now, error))
+                did = cur.lastrowid
+            if status == "ready":
+                c.execute("DELETE FROM knowledge_chunk WHERE doc_id=?", (did,))
+                for i, (page, text) in enumerate(chunks):
+                    c.execute("INSERT INTO knowledge_chunk(doc_id,idx,page,text) VALUES(?,?,?,?)",
+                              (did, i, page, text))
+                c.execute("UPDATE knowledge_doc SET indexed_at=? WHERE id=?", (now, did))
+            c.commit()
+            return did
+
     @staticmethod
-    def _extract(path: str) -> tuple[str, str]:
+    def _extract_blocks(path: str, deadline: float | None = None) -> tuple[list[tuple[int, str]], str]:
         ext = os.path.splitext(path)[1].lower()
+        if deadline and time.time() > deadline:
+            return [], "单个文件解析超过 120 秒，已跳过"
         if ext in (".txt", ".md", ".markdown", ".csv", ".log"):
             with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                return f.read(), ""
+                return [(0, f.read())], ""
         if ext in (".html", ".htm"):
             with open(path, "r", encoding="utf-8", errors="ignore") as f:
                 raw = f.read()
             text = re.sub(r"(?is)<(script|style).*?>.*?</\1>", " ", raw)
             text = re.sub(r"(?s)<[^>]+>", " ", text)
-            return html.unescape(re.sub(r"\s+", " ", text)), ""
+            return [(0, html.unescape(re.sub(r"\s+", " ", text)))], ""
         if ext == ".docx":
-            import zipfile
             with zipfile.ZipFile(path) as z:
                 xml = z.read("word/document.xml").decode("utf-8", "ignore")
             text = re.sub(r"(?s)<[^>]+>", " ", xml)
-            return html.unescape(re.sub(r"\s+", " ", text)), ""
+            return [(0, html.unescape(re.sub(r"\s+", " ", text)))], ""
         if ext == ".pdf":
             try:
                 from pypdf import PdfReader
@@ -948,24 +1486,37 @@ class KnowledgeStore:
                 try:
                     from PyPDF2 import PdfReader
                 except Exception:
-                    return "", "未安装 PDF 解析库（pypdf / PyPDF2）"
+                    return [], "未安装 PDF 解析库（pypdf / PyPDF2）"
             reader = PdfReader(path)
-            parts = []
+            blocks = []
             for i, pg in enumerate(reader.pages):
+                if deadline and time.time() > deadline:
+                    return [], "单个文件解析超过 120 秒，已跳过"
                 t = (pg.extract_text() or "").strip()
                 if t:
-                    parts.append("[第%d页] %s" % (i + 1, t))
-            if not parts:
-                return "", "PDF 没有可提取文字（扫描版 PDF 需 OCR，本期未接入）"
-            return "\n\n".join(parts), ""
-        return "", "不支持的文件类型：%s" % ext
+                    blocks.append((i + 1, t))
+            if not blocks:
+                return [], "PDF 没有可提取文字（扫描版 PDF 需 OCR，本期未接入）"
+            return blocks, ""
+        return [], "不支持的文件类型：%s" % ext
+
+    @staticmethod
+    def _extract(path: str) -> tuple[str, str]:
+        blocks, err = KnowledgeStore._extract_blocks(path)
+        if err:
+            return "", err
+        parts = []
+        for page, text in blocks:
+            parts.append(("[第%d页] " % page if page else "") + text)
+        return "\n\n".join(parts), ""
 
     def import_file(self, path: str, collection: str = "我的文档") -> dict:
         path = os.path.abspath(str(path or ""))
         if not os.path.isfile(path):
             return {"ok": False, "message": "文件不存在"}
-        if os.path.getsize(path) > 50 * 1024 * 1024:
-            return {"ok": False, "message": "单文件不能超过 50MB"}
+        limit = self._limits()[0] * 1024 * 1024
+        if os.path.getsize(path) > limit:
+            return {"ok": False, "message": "单文件不能超过 %dMB" % self._limits()[0]}
         try:
             text, err = self._extract(path)
         except Exception as e:
@@ -975,6 +1526,9 @@ class KnowledgeStore:
         text = (text or "").strip()
         if not text:
             return {"ok": False, "message": "没有提取到正文（扫描版 PDF 需 OCR，本期未接入）"}
+        if not str(collection or "").strip():
+            collection = "我的文档"
+        self.add_collection(collection)
         safe_col = re.sub(r"[^\w\u4e00-\u9fa5\- ]", "_", collection or "我的文档")[:60]
         dest_dir = os.path.join(self.root, safe_col)
         os.makedirs(dest_dir, exist_ok=True)
@@ -982,55 +1536,96 @@ class KnowledgeStore:
         dest = os.path.join(dest_dir, name)
         if os.path.abspath(dest) != path:
             shutil.copy2(path, dest)
-        chunks = []
-        step, size = 700, 900
-        for i in range(0, len(text), step):
-            chunks.append(text[i:i + size])
-            if i + size >= len(text):
-                break
+        chunks = self._chunks(text)
+        sha = self._sha256(dest)
+        mtime = os.path.getmtime(dest)
+        file_type = os.path.splitext(path)[1].lower()
         with self.lock, self._conn() as c:
             old = c.execute("SELECT id FROM knowledge_doc WHERE path=?", (dest,)).fetchone()
             if old:
                 did = old["id"]
                 c.execute("DELETE FROM knowledge_chunk WHERE doc_id=?", (did,))
-                c.execute("UPDATE knowledge_doc SET collection=?,title=?,size=?,status='ready',chars=?,indexed_at=? WHERE id=?",
-                          (collection, name, os.path.getsize(dest), len(text), iso_bj(), did))
+                c.execute("UPDATE knowledge_doc SET collection=?,title=?,size=?,status='ready',chars=?,"
+                          "indexed_at=?,updated_at=?,source_id=0,rel_path=?,file_type=?,sha256=?,mtime=?,error='' WHERE id=?",
+                          (collection, name, os.path.getsize(dest), len(text), iso_bj(), iso_bj(),
+                           name, file_type, sha, mtime, did))
             else:
-                cur = c.execute("INSERT INTO knowledge_doc(collection,title,path,size,status,chars,indexed_at,created_at) VALUES(?,?,?,?,?,?,?,?)",
-                                (collection, name, dest, os.path.getsize(dest), "ready", len(text), iso_bj(), iso_bj()))
+                cur = c.execute("INSERT INTO knowledge_doc(collection,title,path,size,status,chars,indexed_at,created_at,"
+                                "source_id,rel_path,file_type,sha256,mtime,updated_at,error) "
+                                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                                (collection, name, dest, os.path.getsize(dest), "ready", len(text), iso_bj(), iso_bj(),
+                                 0, name, file_type, sha, mtime, iso_bj(), ""))
                 did = cur.lastrowid
             for i, ch in enumerate(chunks):
-                c.execute("INSERT INTO knowledge_chunk(doc_id,idx,page,text) VALUES(?,?,?,?)", (did, i, 0, ch))
+                c.execute("INSERT INTO knowledge_chunk(doc_id,idx,page,text) VALUES(?,?,?,?)", (did, i, ch[0], ch[1]))
             c.commit()
         return {"ok": True, "id": did, "title": name, "chars": len(text), "chunks": len(chunks)}
 
     def delete_doc(self, did: int) -> dict:
         with self._conn() as c:
-            row = c.execute("SELECT path FROM knowledge_doc WHERE id=?", (did,)).fetchone()
+            row = c.execute("SELECT path,source_id FROM knowledge_doc WHERE id=?", (did,)).fetchone()
             c.execute("DELETE FROM knowledge_chunk WHERE doc_id=?", (did,))
             c.execute("DELETE FROM knowledge_doc WHERE id=?", (did,))
             c.commit()
+        # 引用模式只删索引；旧版复制导入的副本仅在 knowledge 目录内才删除
         if row:
             try:
-                os.remove(row[0])
+                p = os.path.abspath(row["path"] or "")
+                root = os.path.abspath(self.root) + os.sep
+                if int(row["source_id"] or 0) == 0 and p.startswith(root) and os.path.isfile(p):
+                    os.remove(p)
             except OSError:
                 pass
         return {"ok": True}
 
-    def search(self, q: str, limit: int = 8) -> list[dict]:
+    def search(self, q: str, limit: int = 8, collection: str = "") -> list[dict]:
         q = str(q or "").strip()
         if not q:
             return []
-        limit = max(1, min(30, limit))
-        like = "%" + q + "%"
+        limit = max(1, min(30, int(limit or 8)))
+        terms = self._terms(q)
+        coll_sql = " AND d.collection=?" if collection else ""
+        args_coll = [collection] if collection else []
+        hits = {}
+
+        def add_rows(rows):
+            for r in rows:
+                item = hits.get(r["id"])
+                if item is None:
+                    item = dict(r)
+                    item["_score"] = 0
+                    item["_terms"] = 0
+                    hits[r["id"]] = item
+
         with self._conn() as c:
-            rows = c.execute("SELECT k.id,k.doc_id,k.idx,k.page,k.text,d.title,d.path,d.collection "
-                             "FROM knowledge_chunk k JOIN knowledge_doc d ON d.id=k.doc_id "
-                             "WHERE k.text LIKE ? ORDER BY k.id DESC LIMIT ?", (like, limit)).fetchall()
-            # 自然语言问题通常不是文档里的连续原文：整句没命中时拆成关键词再检索
-            if len(rows) < limit and len(q) >= 4:
-                rows = self._search_terms(c, q, limit)
-        return [self._hit(r, q) for r in rows]
+            base = ("SELECT k.id,k.doc_id,k.idx,k.page,k.text,d.title,d.path,d.collection,d.rel_path,d.file_type,d.status "
+                    "FROM knowledge_chunk k JOIN knowledge_doc d ON d.id=k.doc_id "
+                    "WHERE d.status IN ('ready','missing','stale') ")
+            add_rows(c.execute(base + coll_sql + " AND k.text LIKE ? ORDER BY k.id DESC LIMIT 120",
+                              args_coll + ["%" + q + "%"]).fetchall())
+            for term in terms:
+                add_rows(c.execute(base + coll_sql + " AND k.text LIKE ? ORDER BY k.id DESC LIMIT 30",
+                                  args_coll + ["%" + term + "%"]).fetchall())
+
+        lowq = q.lower()
+        for h in hits.values():
+            low = str(h["text"] or "").lower()
+            score = 0.0
+            if lowq in low:
+                score += 12
+            title = str(h["title"] or "").lower()
+            rel = str(h["rel_path"] or "").lower()
+            for term in terms:
+                if term and term in low:
+                    h["_terms"] += 1
+                    score += min(4, low.count(term))
+                if term and term in title:
+                    score += 3
+                if term and term in rel:
+                    score += 2
+            h["_score"] = score
+        ordered = sorted(hits.values(), key=lambda x: (-x["_score"], -x["_terms"], -x["id"]))
+        return [self._hit(r, q) for r in ordered[:limit]]
 
     @staticmethod
     def _terms(q: str) -> list[str]:
@@ -1043,7 +1638,6 @@ class KnowledgeStore:
             if re.match(r"^[a-z0-9_]+$", part):
                 terms.append(part)
                 continue
-            # 中文按 2~4 字滑窗，长词优先；只取少量，避免常见双字词淹没结果
             for n in (4, 3, 2):
                 for i in range(0, len(part) - n + 1):
                     t = part[i:i + n]
@@ -1053,30 +1647,12 @@ class KnowledgeStore:
                     break
         return terms[:24]
 
-    def _search_terms(self, c, q: str, limit: int):
-        hits = {}
-        for term in self._terms(q):
-            rows = c.execute("SELECT k.id,k.doc_id,k.idx,k.page,k.text,d.title,d.path,d.collection "
-                             "FROM knowledge_chunk k JOIN knowledge_doc d ON d.id=k.doc_id "
-                             "WHERE k.text LIKE ? ORDER BY k.id DESC LIMIT 20",
-                             ("%" + term + "%",)).fetchall()
-            for r in rows:
-                item = hits.get(r["id"])
-                if item is None:
-                    item = dict(r)
-                    item["_score"] = 0
-                    hits[r["id"]] = item
-                item["_score"] += 1
-        ordered = sorted(hits.values(), key=lambda x: (-x["_score"], -x["id"]))
-        return ordered[:limit]
-
     @staticmethod
     def _hit(r, q: str) -> dict:
-        t = r["text"]
+        t = str(r["text"] or "")
         pos = t.lower().find(q.lower())
         term = q
         if pos < 0:
-            # 关键词检索命中时，摘要定位到命中的词附近
             for m in re.finditer(r"[a-z0-9_]{2,}|[\u4e00-\u9fa5]{2,}", q.lower()):
                 term = m.group(0)
                 pos = t.lower().find(term)
@@ -1084,21 +1660,35 @@ class KnowledgeStore:
                     break
         start = max(0, pos - 80) if pos >= 0 else 0
         return {"doc_id": r["doc_id"], "title": r["title"], "path": r["path"],
+                "rel_path": r["rel_path"] if "rel_path" in r.keys() else "",
                 "collection": r["collection"], "page": r["page"],
+                "score": round(float(r.get("_score") or 0), 1),
                 "snippet": t[start:start + 260]}
 
-    def ask(self, question: str, top_k: int = 5) -> dict:
-        hits = self.search(question, limit=top_k)
+    def ask(self, question: str, top_k: int = 5, collection: str = "") -> dict:
+        hits = self.search(question, limit=top_k, collection=collection)
         if not hits:
             return {"ok": False, "message": "本地知识库没有检索到相关内容，请先导入文档或换关键词"}
+        if max(float(h.get("score") or 0) for h in hits) < 0.5:
+            return {"ok": True, "local_only": True, "low_confidence": True,
+                    "answer": "知识库中没有足够依据回答这个问题，下面只列出相近片段。", "sources": hits}
         if not self.analyzer:
-            return {"ok": True, "local_only": True, "answer": "未配置 AI，先给出本地检索到的片段；可点开出处查看原文。", "sources": hits}
-        ctx = "\n\n".join("[%d] %s：%s" % (i + 1, h["title"], h["snippet"]) for i, h in enumerate(hits))
+            return {"ok": True, "local_only": True,
+                    "answer": "未配置 AI，先给出本地检索到的片段；可点开出处查看原文。", "sources": hits}
+        ctx = []
+        for i, h in enumerate(hits):
+            loc = h.get("rel_path") or h.get("title") or ""
+            if h.get("page"):
+                loc += " 第%d页" % int(h["page"])
+            ctx.append("[%d] %s：%s" % (i + 1, loc, h["snippet"]))
         ai = self.analyzer.summarize(
-            "你是本地知识库助手。只根据给出的资料回答，资料不足时明确说没有找到；回答末尾列出引用编号。",
-            "问题：%s\n\n资料：\n%s" % (question, ctx), max_tokens=1400)
+            "你是本地知识库助手。只根据给出的资料回答，资料不足时明确说没有找到；"
+            "引用资料时用 [1] [2] 编号，不得编造不存在的编号或文件。",
+            "问题：%s\n\n资料：\n%s" % (question, "\n\n".join(ctx)), max_tokens=1400)
         if not ai.get("ok"):
-            return {"ok": True, "local_only": True, "answer": "AI 暂时不可用（%s），先给出本地检索到的片段。" % (ai.get("reason") or "调用失败"), "sources": hits}
+            return {"ok": True, "local_only": True,
+                    "answer": "AI 暂时不可用（%s），先给出本地检索到的片段。" % (ai.get("reason") or "调用失败"),
+                    "sources": hits}
         return {"ok": True, "answer": ai.get("text") or "", "sources": hits}
 
 

@@ -2297,10 +2297,98 @@
   window.runSelfcheck = runSelfcheck;
 
   /* ---------------- 配置 ---------------- */
+  var CONFIG_MODAL_IDS = { smtp: 'smtpConfigModal', ds: 'dsConfigModal', ha: 'haConfigModal' };
+  var configModalFocus = null;
+  function openConfigModal(kind) {
+    var id = CONFIG_MODAL_IDS[kind] || kind;
+    var m = $(id); if (!m) return;
+    configModalFocus = document.activeElement;
+    Object.keys(CONFIG_MODAL_IDS).forEach(function (k) {
+      var other = $(CONFIG_MODAL_IDS[k]); if (other) other.classList.remove('show');
+    });
+    m.classList.add('show');
+    document.body.classList.add('config-settings-open');
+    setTimeout(function () {
+      var first = m.querySelector('input:not([readonly]), select, button');
+      if (first) { try { first.focus(); } catch (e) {} }
+    }, 60);
+  }
+  window.openConfigModal = openConfigModal;
+  function closeConfigModal() {
+    Object.keys(CONFIG_MODAL_IDS).forEach(function (k) {
+      var m = $(CONFIG_MODAL_IDS[k]); if (m) m.classList.remove('show');
+    });
+    document.body.classList.remove('config-settings-open');
+    if (configModalFocus && typeof configModalFocus.focus === 'function') {
+      try { configModalFocus.focus(); } catch (e) {}
+    }
+    configModalFocus = null;
+  }
+  window.closeConfigModal = closeConfigModal;
+  function saveConfigClose() {
+    saveConfig().then(function (good) { if (good) closeConfigModal(); });
+  }
+  window.saveConfigClose = saveConfigClose;
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && document.body.classList.contains('config-settings-open')) {
+      e.preventDefault();
+      closeConfigModal();
+    }
+  });
+
+  function shortModel(v) { return String(v || '—').replace(/^deepseek-/, ''); }
+  function fmtWan(n) {
+    n = Number(n) || 0;
+    return n >= 10000 ? (Math.round(n / 1000) / 10) + ' 万' : String(n);
+  }
+  function updateConfigSummaries(c) {
+    var s = c.smtp || {}, d = c.deepseek || {}, ha = c.history_analysis || {};
+    var preset = { '3m': '近 3 个月', '6m': '近半年', '1y': '近一年', 'custom': '自定义' }[ha.default_preset] || '近半年';
+    var horizon = { '1-4w': '未来 2–4 周', '1-3m': '未来 1–3 个月', '3-6m': '未来 3–6 个月' }[ha.forward_horizon] || '未来 1–3 个月';
+    var toCount = (s.to || []).length;
+    var smtpMail = s.user ? '发件 ' + s.user : '发件未设置';
+    var smtpTo = toCount ? '收件 ' + toCount + ' 个' : '收件未设置';
+    var modelLine = '模型 ' + shortModel(d.model_flash) + ' / ' + shortModel(d.model_pro);
+    var budgetLine = '每日 ' + (d.max_calls_per_day || 40) + ' 次 · ' + fmtWan(d.daily_token_budget || 200000) + ' tokens';
+    var sampleLine = '样本 ' + (ha.max_items || 60) + ' / AI ' + (ha.max_ai_items || 40);
+    var haDefault = '默认 ' + preset;
+    ['smtpState', 'smtpModalState'].forEach(function (id) {
+      var el = $(id); if (el) el.textContent = s.enabled ? '已启用' : '未启用';
+    });
+    ['smtpMailSummary', 'smtpModalMail'].forEach(function (id) {
+      var el = $(id); if (el) el.textContent = smtpMail;
+    });
+    ['smtpToSummary', 'smtpModalTo'].forEach(function (id) {
+      var el = $(id); if (el) el.textContent = smtpTo;
+    });
+    ['dsState', 'dsModalState'].forEach(function (id) {
+      var el = $(id); if (el) el.textContent = d.api_key_set ? '已配置 Key' : '未配置 Key';
+    });
+    ['dsModelSummary', 'dsModalModel'].forEach(function (id) {
+      var el = $(id); if (el) el.textContent = modelLine;
+    });
+    ['dsBudgetSummary', 'dsModalBudget'].forEach(function (id) {
+      var el = $(id); if (el) el.textContent = budgetLine;
+    });
+    ['haState', 'haModalState'].forEach(function (id) {
+      var el = $(id); if (el) el.textContent = haDefault;
+    });
+    ['haState2', 'haModalHorizon'].forEach(function (id) {
+      var el = $(id); if (el) el.textContent = '观察 ' + horizon;
+    });
+    ['haState3', 'haModalSample'].forEach(function (id) {
+      var el = $(id); if (el) el.textContent = sampleLine;
+    });
+  }
+
   function loadConfig() {
     return api('/api/config').then(function (r) {
       C = r.data;
       var s = C.smtp || {}, d = C.deepseek || {}, sch = C.push_schedule || {}, mf = C.manual_fetch || {};
+      var kb = C.knowledge || {};
+      $('f_kb_file_mb').value = kb.file_mb || 200;
+      $('f_kb_folder_gb').value = kb.folder_gb || 10;
+      $('f_kb_folder_files').value = kb.folder_files || 10000;
       setSw('f_smtp_enabled', s.enabled);
       $('f_smtp_host').value = s.host || ''; $('f_smtp_port').value = s.port || 465;
       $('f_smtp_security').value = s.security || 'ssl_tls'; $('f_smtp_user').value = s.user || '';
@@ -2355,6 +2443,7 @@
       $('hiSendMail').checked = !!ha.send_mail_by_default;
       if (!historyTouched) setHistoryPreset(ha.default_preset || '6m', true);
       $('setVer').textContent = '本端配置 v' + C.config_version;
+      updateConfigSummaries(C);
       var sb = $('setSecBackend'); if (sb) sb.textContent = (C.secure_backend || '—') + ' ｜ 密钥只落本端';
       // 开机自启动：真实状态来自注册表 Run 项
       var as = C.autostart_status || {};
@@ -2459,6 +2548,11 @@
         timeout_seconds: parseInt($('f_smtp_timeout_seconds').value, 10),
         retry_times: parseInt($('f_smtp_retry_times').value, 10),
         html_and_text: isOn('f_smtp_html_and_text')
+      },
+      knowledge: {
+        file_mb: parseInt($('f_kb_file_mb').value, 10) || 200,
+        folder_gb: parseInt($('f_kb_folder_gb').value, 10) || 10,
+        folder_files: parseInt($('f_kb_folder_files').value, 10) || 10000
       },
       deepseek: {
         api_key: $('f_ds_api_key').value || '__KEEP_EXISTING__',
@@ -3986,6 +4080,20 @@
   window.retrySlot = retrySlot;
 
   /* ---------------- 存储 / 提醒 / 配置向导 ---------------- */
+  function saveKnowledgeLimits() {
+    var kn = {
+      file_mb: parseInt($('f_kb_file_mb').value, 10) || 200,
+      folder_gb: parseInt($('f_kb_folder_gb').value, 10) || 10,
+      folder_files: parseInt($('f_kb_folder_files').value, 10) || 10000
+    };
+    api('/api/config', 'POST', { config: { knowledge: kn }, summary: '知识库容量设置' }).then(function (r) {
+      if (!ok(r)) { toast('保存失败：' + ((r.data || {}).message || '未知错误')); loadConfig(); return; }
+      toast('知识库容量已保存，下一次扫描生效');
+      loadConfig(); loadState();
+    });
+  }
+  window.saveKnowledgeLimits = saveKnowledgeLimits;
+
   function saveStorage() {
     var st = { keep_body_days: parseInt($('f_keep_body_days').value, 10) || 0,
                keep_cache_days: parseInt($('f_keep_cache_days').value, 10) || 0,
@@ -4042,7 +4150,8 @@
         '<td class="ctr">' + (self ? '<span class="hint">—</span>' :
           (r.online ? '<button class="btn sm" data-peer="' + esc(r.id) + '" data-name="' +
             esc(r.name || '未命名设备') + '" onclick="openPlatformSync(this)">同步平台</button>' :
-            '<span class="hint" title="对方离线，无法同步">离线</span>')) + '</td>' +
+            '<span class="hint" title="' + esc((r.last_error ? '连接失败：' + r.last_error + '；' : '') +
+              '最后在线：' + (r.last_seen || '未知')) + '">离线</span>')) + '</td>' +
         '</tr>';
     }).join('') || '<tr><td colspan="6" class="empty">还没有设备，点「添加设备」开始</td></tr>';
     var tip = '自动同步关闭时，本机不参与局域网账本；邮件防重仅在「自动同步开 + 本机 SMTP 已配置」时生效。对方的开关需要在对方电脑上修改。';
@@ -4232,12 +4341,23 @@
   }
   window.makePairCode = makePairCode;
   function discoverSync() {
-    api('/api/sync/discover', 'POST', {}).then(function (r) {
+    var btn = document.querySelector('#syncModal button[onclick="discoverSync()"]');
+    var old = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = '搜索中…'; }
+    var subnets = (($('syncScanSubnets') && $('syncScanSubnets').value) || '').trim();
+    api('/api/sync/discover', 'POST', { subnets: subnets }).then(function (r) {
       var d = r.data || {};
+      if (btn) { btn.disabled = false; btn.textContent = old || '搜索局域网 / 蒲公英'; }
       if (!ok(r)) { toast('搜索失败：' + (d.message || '未知错误')); return; }
       renderSyncDiscovered(d.discovered || []);
-      toast('已广播搜索，发现 ' + ((d.discovered || []).length) + ' 台未配对设备');
-    }).catch(function (e) { toast('搜索失败：' + e); });
+      var scan = d.scan || {};
+      toast('已扫描 ' + (scan.hosts || 0) + ' 个地址，发现 ' + ((d.discovered || []).length) +
+        ' 台未配对设备' + (scan.truncated ? '（网段过大，已截断）' : ''));
+      loadSyncStatus(true);
+    }).catch(function (e) {
+      if (btn) { btn.disabled = false; btn.textContent = old || '搜索局域网 / 蒲公英'; }
+      toast('搜索失败：' + e);
+    });
   }
   window.discoverSync = discoverSync;
   function pairSyncDevice() {
