@@ -2,6 +2,22 @@
 .sidebar{padding-top:10px}
 .nav-scroll{display:flex;flex-direction:column;gap:3px;overflow-y:auto;min-height:0;padding-right:2px}
 .nav[hidden]{display:none}
+.menu-settings-modal{width:min(880px,92vw);max-width:92vw;height:min(82vh,820px);max-height:82vh;padding:0;display:flex;flex-direction:column;overflow:hidden}
+.menu-settings-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:18px 20px 10px;border-bottom:1px solid var(--line)}
+.menu-settings-head h3{margin:0 0 5px}
+.menu-settings-close{font-size:18px;line-height:1;padding:4px 10px}
+.menu-settings-meta{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:10px 20px 0}
+.menu-settings-modal .menu-settings-tools{margin:10px 20px 8px;flex:none}
+.menu-settings-body{flex:1;min-height:0;overflow-y:auto;padding:0 20px 14px}
+.menu-settings-body .menu-tree{margin-top:2px;max-height:none;height:auto;overflow:visible}
+.menu-settings-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 20px;border-top:1px solid var(--line);background:var(--surface)}
+body.menu-settings-open{overflow:hidden}
+@media (max-width:760px){
+  .menu-settings-modal{width:94vw;max-width:94vw;height:88vh;max-height:88vh}
+  .menu-settings-modal .menu-settings-tools{margin-left:12px;margin-right:12px}
+  .menu-settings-body{padding-left:12px;padding-right:12px}
+  .menu-settings-head,.menu-settings-foot{padding-left:14px;padding-right:14px}
+}
 .nav-scroll::-webkit-scrollbar{width:6px}
 .nav-scroll::-webkit-scrollbar-thumb{background:var(--line);border-radius:6px}
 .side-foot{flex:0 0 auto;padding-top:8px;background:var(--surface);border-top:1px solid var(--line2)}

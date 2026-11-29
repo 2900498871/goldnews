@@ -163,12 +163,27 @@
       // .nav 的 display:flex 会覆盖 [hidden] 的浏览器默认样式，必须显式收起
       b.style.display = on ? '' : 'none';
     });
-    var tag = $('menuPrefsTag');
-    if (tag) tag.textContent = enabledMenuCount() + ' / ' + MENUS.length + ' 启用';
+    updateMenuSettingsSummary();
   }
   function enabledMenuCount() {
     var n = 0; MENUS.forEach(function (m) { if (menuOn(m.key)) n++; });
     return n;
+  }
+  function totalTabCount() {
+    var n = 0; Object.keys(TABS).forEach(function (p) { n += (TABS[p] || []).length; });
+    return n;
+  }
+  function enabledTabCount() {
+    var n = 0; Object.keys(TABS).forEach(function (p) {
+      (TABS[p] || []).forEach(function (t) { if (tabOn(t.key)) n++; });
+    });
+    return n;
+  }
+  function updateMenuSettingsSummary() {
+    var menus = '菜单 ' + enabledMenuCount() + ' / ' + MENUS.length + ' 启用';
+    var tabs = '页签 ' + enabledTabCount() + ' / ' + totalTabCount() + ' 启用';
+    ['menuSummaryMenus', 'menuPrefsTag'].forEach(function (id) { var el = $(id); if (el) el.textContent = menus; });
+    ['menuSummaryTabs', 'menuTabsTag'].forEach(function (id) { var el = $(id); if (el) el.textContent = tabs; });
   }
   function visibleMenuCount() {
     var n = 0; MENUS.forEach(function (m) { if (menuVisible(m.key)) n++; });
@@ -188,6 +203,7 @@
       if (document.getElementById('page-daily').className.indexOf('active') >= 0) go(firstMenu());
     }
     ensureDailyKind();
+    updateMenuSettingsSummary();
   }
   function renderTabBar(page) {
     var bar = $({ productivity: 'prodTabs', knowledge: 'kbTabs', entertainment: 'gameTabs' }[page] || '');
@@ -309,8 +325,10 @@
     order.forEach(function (key) {
       var m = MENUS.filter(function (x) { return x.key === key; })[0]; if (!m) return;
       var ts = tabsOf(key);
-      var hit = !q || m.name.toLowerCase().indexOf(q) >= 0 || m.desc.toLowerCase().indexOf(q) >= 0 ||
-        ts.some(function (t) { return t.name.toLowerCase().indexOf(q) >= 0 || t.desc.toLowerCase().indexOf(q) >= 0; });
+      var nameHit = !!q && m.name.toLowerCase().indexOf(q) >= 0;
+      var descHit = !!q && m.desc.toLowerCase().indexOf(q) >= 0;
+      var childHit = !!q && ts.some(function (t) { return t.name.toLowerCase().indexOf(q) >= 0 || t.desc.toLowerCase().indexOf(q) >= 0; });
+      var hit = !q || nameHit || descHit || childHit;
       if (!hit) return;
       if (!q && m.group !== lastGroup && key !== 'workbench') {
         // 分组标题只在无搜索时显示
@@ -319,7 +337,7 @@
         html += '<div class="wf-lib-cat" style="padding:8px 7px 2px">' + esc(m.group) + '</div>';
         lastGroup = m.group;
       }
-      var isOpen = !!WS.menuOpen[key];
+      var isOpen = !!WS.menuOpen[key] || childHit;
       var enabled = menuOn(key);
       var off = allTabsOff(key);
       var tags = (m.home ? '<span class="tag blue">首页</span>' : '') + (m.isNew ? '<span class="tag green">新增</span>' : '') +
@@ -333,6 +351,7 @@
         ' onclick="Workspace.toggleMenu(\'' + key + '\',this)" title="' + (m.locked ? '锁定不可停用' : (enabled ? '点击停用' : '点击启用')) + '"><i></i></button></div>';
       if (isOpen) {
         ts.forEach(function (t) {
+          if (q && !nameHit && !(t.name.toLowerCase().indexOf(q) >= 0 || t.desc.toLowerCase().indexOf(q) >= 0)) return;
           var te = tabOn(t.key);
           html += '<div class="menu-row child' + (!enabled ? ' disabled' : '') + '"><span class="ic">·</span><div class="tx"><b>' + esc(t.name) + '</b><small>' + esc(t.desc) + '</small></div>' +
             '<button class="sw' + (te ? ' on' : '') + '" ' + (!enabled ? 'disabled' : '') +
@@ -341,6 +360,53 @@
       }
     });
     box.innerHTML = html || '<div class="empty">没有匹配的菜单或页签</div>';
+  }
+  function searchMenuSettings(value) {
+    var q = String(value || '').trim();
+    if (q && !WS.menuSearchSaved) WS.menuSearchSaved = clone(WS.menuOpen || {});
+    if (!q && WS.menuSearchSaved) {
+      WS.menuOpen = clone(WS.menuSearchSaved);
+      WS.menuSearchSaved = null;
+    }
+    renderMenuSettings();
+  }
+  function openMenuSettings() {
+    var modal = $('menuSettingsModal'); if (!modal) return;
+    WS.menuSettingsFocus = document.activeElement;
+    var search = $('menuSearch');
+    if (search) { search.value = ''; searchMenuSettings(''); }
+    renderMenuSettings();
+    updateMenuSettingsSummary();
+    modal.classList.add('show');
+    document.body.classList.add('menu-settings-open');
+    setTimeout(function () { if (search) { search.focus(); search.select(); } }, 60);
+  }
+  function closeMenuSettings() {
+    var modal = $('menuSettingsModal'); if (!modal) return;
+    var search = $('menuSearch');
+    if (search && search.value) { search.value = ''; searchMenuSettings(''); }
+    modal.classList.remove('show');
+    document.body.classList.remove('menu-settings-open');
+    var entry = $('menuSettingsEntry');
+    var back = entry && entry.querySelector('button');
+    if (!back && WS.menuSettingsFocus && typeof WS.menuSettingsFocus.focus === 'function') back = WS.menuSettingsFocus;
+    if (back) { try { back.focus(); } catch (e) {} }
+  }
+  function menuSettingsKeydown(e) {
+    var modal = $('menuSettingsModal');
+    if (!modal || !modal.classList.contains('show')) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeMenuSettings();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    var nodes = Array.prototype.slice.call(modal.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href]'))
+      .filter(function (n) { return n.offsetParent !== null; });
+    if (!nodes.length) return;
+    var first = nodes[0], last = nodes[nodes.length - 1], active = document.activeElement;
+    if (e.shiftKey && active === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
   }
   function toggleMenuOpen(key) { WS.menuOpen[key] = !WS.menuOpen[key]; renderMenuSettings(); }
 
@@ -1396,12 +1462,20 @@
       if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newNote(); }
     });
   }
+  function initMenuSettingsModal() {
+    var modal = $('menuSettingsModal');
+    if (!modal || modal.getAttribute('data-ready')) return;
+    modal.setAttribute('data-ready', '1');
+    modal.addEventListener('click', function (e) { if (e.target === modal) closeMenuSettings(); });
+    modal.addEventListener('keydown', menuSettingsKeydown);
+  }
   function init() {
     restoreFromLocal();
     initWorkbench();
     initPalette();
     initFlowCanvas();
     initGlobalKeys();
+    initMenuSettingsModal();
     installRouter();
     loadPrefs(function () {
       var pm = /[?&]page=([a-z0-9-]+)/i.exec(location.search);
@@ -1426,6 +1500,7 @@
     init: init, loadPrefs: loadPrefs,
     toggleMenu: toggleMenu, toggleTab: toggleTab, bulkTabs: bulkTabs, toggleMenuOpen: toggleMenuOpen,
     expandAllMenus: expandAllMenus, resetPrefs: resetPrefs, renderMenuSettings: renderMenuSettings,
+    searchMenuSettings: searchMenuSettings, openMenuSettings: openMenuSettings, closeMenuSettings: closeMenuSettings,
     goTab: goTab, switchTab: switchTab,
     toggleLayout: toggleLayout, cardSize: cardSize, hideCard: hideCard, resetCards: resetCards,
     refresh: function () { loadWorkbench(); },
