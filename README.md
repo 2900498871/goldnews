@@ -13,7 +13,7 @@
 - **娱乐与生活**：新增游戏库与存档页签，支持 Steam 本地 `appmanifest_*.acf` 扫描、手动添加、启动计时、ZIP 存档备份/恢复（默认保留 5 份）、截图导入与收藏墙。
 - **后端**：`engine/db.py` 升级 `SCHEMA_VERSION=5`，新增待办/子任务/日程/便签/剪贴板/工作流/运行记录/游戏/存档/会话/邮件草稿/会议等 16 张表；新增 `engine/workspace.py` 承载 `UIPrefs`、`WorkStore`、`ClipboardWatcher`、`KnowledgeStore`、`GameStore`、`AssistantStore` 与截图/文件/邮件/会议函数；`server.py` 增加 `/api/ui/prefs`、`/api/workbench/summary`、`/api/workflows`、`/api/knowledge/*`、`/api/games/*`、`/api/assistant/*`、`/api/media` 等路由，本机限制前缀覆盖 `/api/games/`、`/api/capture/`、`/api/files/`、`/api/mail/`。
 - **验证**：37 张表全部自动建表；15 菜单/13 页签/8 卡默认布局读取正常；页签关闭与父菜单关闭经 UI 点击后 `/api/ui/prefs` 落盘并可恢复；工作台新增待办写入后删除；知识库 md 导入、关键词检索、删除闭环；无 AI 临时工作流（手动触发→变量→输出）运行成功并生成 `workflow-output` 文件；成环画布被后端拒绝；`python -m py_compile` 与 `node --check workspace.js` 通过。服务运行在 `http://127.0.0.1:8770`。
-- **打包**：`C:\SoftWare\Python38\venv-golddesk` 补装 `Pillow 10.4.0` 并把 `PIL.ImageGrab` 加入隐藏导入，重新生成 `dist\日常小助手.exe`，18,501,480 bytes，2026-11-29 16:05:48，SHA256 `858F2E58…01700B`。打包版在 8788 端口启动，`/api/health` 正常，全屏截图接口返回 1920×1080 并成功删除测试图；验证后已停止测试进程，未影响用户此前运行的实例。
+- **打包**：`C:\SoftWare\Python38\venv-golddesk` 补装 `Pillow 10.4.0` 并把 `PIL.ImageGrab` 加入隐藏导入，重新生成 `dist\日常小助手.exe`，18,501,489 bytes，2026-11-29 16:24:58，SHA256 `ED2CD1D1…60A4D7`。同时在 1050px 以下把工作流画布从会塌陷的 `flex:1` 改为 `flex:none;height:520px`，窄屏也能看到节点。打包版在 8788 端口启动，`/api/health` 正常，全屏截图接口返回 1920×1080 并成功删除测试图；验证后已停止测试进程，未影响用户此前运行的实例。
 - **当前边界（未宣称完成）**：工作流 `tool` 节点目前只登记 `tool_id`，尚未把 86 个工具逐个映射到后端执行；`human.confirm` / `comm.email` 未确认时返回 `pending`，尚无“确认后继续”闭环；截图只有全屏，区域截图与 Windows 原生 OCR 未接入；会议不内置麦克风录音，只接受 WAV 路径并调用本地 whisper-cli；AI 为同步非流式，停止按钮只中断前端请求；游戏库需先扫描/添加后才有数据。Win7 版本轮未重打包。
 
 **2026-11-29 第二十八轮（修复官方登录窗关闭后状态回退为未登录）**

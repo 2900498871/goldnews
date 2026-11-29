@@ -236,7 +236,7 @@
   .wb-card[data-size="2"],.wb-card[data-size="3"]{grid-column:span 1}
   .wf-shell{grid-template-columns:1fr;height:auto}
   .wf-lib{max-height:180px}
-  .wf-canvas-wrap{height:520px}
+  .wf-canvas-wrap{flex:none;height:520px}
   .wf-props{max-height:320px}
   .ai-shell{grid-template-columns:1fr;height:auto}
   .ai-side{max-height:190px}
