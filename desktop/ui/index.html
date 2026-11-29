@@ -803,13 +803,6 @@
             <div class="r"><button class="sw" id="f_autostart" onclick="toggleAutostart(this)"><i></i></button></div></div>
           <div class="hint mt" id="asTip">开关只写入 / 删除当前 Windows 用户的启动项（注册表 Run，不需要管理员权限），随时可以在这里关掉。</div></div>
 
-        <div class="card mt" id="menuSettingsEntry">
-          <div class="ch"><h3>菜单与页签设置</h3><span class="sub">控制左侧菜单与页面页签的显示；停用不删除数据</span>
-            <span class="tag blue" id="menuSummaryMenus">—</span><span class="tag line" id="menuSummaryTabs">—</span></div>
-          <div class="hint">在弹窗内搜索、展开菜单，单独或批量开关菜单与页签。设置菜单锁定不可停用。</div>
-          <div class="btnrow"><button class="btn pri sm" onclick="Workspace.openMenuSettings()">打开设置</button></div>
-        </div>
-
         <div class="card mt" id="appearanceCard">
           <div class="ch"><h3>外观</h3><span class="sub">页面风格 · 只改本程序配色，不改第三方内嵌网页</span>
             <span class="tag blue" id="apCurrent">当前：标准浅色</span></div>
@@ -828,6 +821,13 @@
             </div>
           </div>
           <div class="ap-note">主题立即生效并自动保存；DeepSeek 娘壁纸为原创插画。联网工具、多平台中心和平台登录页是第三方网页，只会改变外围外壳，不会强行改网页配色。</div>
+        </div>
+
+        <div class="card mt" id="menuSettingsEntry">
+          <div class="ch"><h3>菜单与页签设置</h3><span class="sub">控制左侧菜单与页面页签的显示；停用不删除数据</span>
+            <span class="tag blue" id="menuSummaryMenus">—</span><span class="tag line" id="menuSummaryTabs">—</span></div>
+          <div class="hint">在弹窗内搜索、展开菜单，单独或批量开关菜单与页签。设置菜单锁定不可停用。</div>
+          <div class="btnrow"><button class="btn pri sm" onclick="Workspace.openMenuSettings()">打开设置</button></div>
         </div>
 
         <div class="card mt" id="smtpSettingsEntry">
