@@ -606,6 +606,190 @@ def show_site_panel(url: str, key: str = "") -> dict:
     return {"ok": True, "message": "已在程序内打开官方页面"}
 
 
+def clear_platform_cookies(platform: str) -> dict:
+    """清掉指定平台在本机的全部 Cookie，不影响其它平台域名。
+
+    Cookie 可能分散在 passport/login/www 等子域，且 HttpOnly。先按域名枚举
+    Cookie，再用 DeleteCookiesWithDomainAndPath 精确删除；微博等平台的 SSO
+    还会用 SUBP/SSOLoginState 自动恢复，所以只删 auth_cookies 不够。
+    """
+    try:
+        from urllib.parse import urlparse
+        from engine.platforms import PLATFORMS
+        conf = PLATFORMS.get(str(platform or "").strip().lower()) or {}
+        if not conf:
+            return {"ok": False, "message": "未知平台"}
+        win = _WV or _SITE_WV
+        form = None
+        try:
+            from webview.platforms import winforms
+            form = winforms.BrowserView.instances.get(getattr(win, "uid", "")) if win else None
+        except Exception:
+            form = None
+        control = getattr(form, "webview", None)
+        if control is None and form is not None:
+            control = getattr(getattr(form, "browser", None), "webview", None)
+        if control is None or form is None:
+            return {"ok": False, "message": "WebView2 窗口未就绪",
+                    "debug": {"win": type(win).__name__ if win else "",
+                              "uid": getattr(win, "uid", "") if win else ""}}
+        names = [str(x) for x in (conf.get("auth_cookies") or ()) if x]
+
+        hosts = set()
+        for key in ("hosts",):
+            for host in conf.get(key) or ():
+                host = str(host or "").strip().lstrip(".").lower()
+                if host:
+                    hosts.add(host)
+        for key in ("login_url", "logout_url"):
+            try:
+                host = (urlparse(str(conf.get(key) or "")).hostname or "").strip().lstrip(".").lower()
+                if host:
+                    hosts.add(host)
+            except Exception:
+                pass
+        expanded = set()
+        for host in list(hosts):
+            expanded.add(host)
+            if not host.startswith("www."):
+                expanded.add("www." + host)
+            for prefix in ("passport.", "login.", "sso.", "m.", "mobile."):
+                expanded.add(prefix + host)
+            parts = host.split(".")
+            if len(parts) > 2:
+                expanded.add(".".join(parts[1:]))
+        hosts = sorted(expanded)
+
+        uris = []
+        for host in hosts:
+            for path in ("/", "/sso/", "/passport/", "/login/"):
+                uris.append("https://%s%s" % (host, path))
+        result = {"ok": False, "calls": 0, "matched": 0, "message": "Cookie 删除未执行"}
+        done = threading.Semaphore(0)
+        from System import Action, Func, Type
+        from System.Threading.Tasks import Task
+        from System.Collections.Generic import List
+        from webview.platforms.edgechromium import CoreWebView2Cookie
+
+        def _start_on_ui():
+            try:
+                core = control.CoreWebView2
+                manager = core.CookieManager
+                scheduler = form.browser.syncContextTaskScheduler
+
+                def _on_cookies(task):
+                    try:
+                        for c in task.Result:
+                            try:
+                                manager.DeleteCookiesWithDomainAndPath(str(c.Name), str(c.Domain), str(c.Path))
+                                result["matched"] += 1
+                            except Exception:
+                                try:
+                                    manager.DeleteCookies(str(c.Name), "https://%s/" % str(c.Domain).lstrip("."))
+                                    result["matched"] += 1
+                                except Exception:
+                                    pass
+                    except Exception:
+                        pass
+                    finally:
+                        done.release()
+
+                pending = 0
+                for uri in uris:
+                    try:
+                        manager.GetCookiesAsync(uri).ContinueWith(
+                            Action[Task[List[CoreWebView2Cookie]]](_on_cookies), scheduler)
+                        pending += 1
+                    except Exception:
+                        pass
+                if pending == 0:
+                    result["message"] = "没有可枚举的 Cookie 域名"
+                    for _ in uris:
+                        done.release()
+                result["pending"] = pending
+                result["ok"] = True
+            except Exception as e:
+                result["message"] = "UI 线程取 Cookie 失败 %s: %s" % (type(e).__name__, str(e)[:160])
+                for _ in uris:
+                    done.release()
+
+        try:
+            form.Invoke(Func[Type](_start_on_ui))
+        except Exception as e:
+            result["message"] = "UI 线程调用失败 %s: %s" % (type(e).__name__, str(e)[:160])
+            return {"ok": False, "message": result["message"], "names": names}
+
+        pending = int(result.get("pending") or 0)
+        for _ in range(pending):
+            if not done.acquire(timeout=10):
+                result["message"] = "枚举 Cookie 超时"
+                result["ok"] = False
+                break
+        # 再按 URI 名称兜底一次，覆盖未枚举到的路径
+        if result["ok"]:
+            def _fallback_on_ui():
+                try:
+                    manager = control.CoreWebView2.CookieManager
+                    for name in names:
+                        for uri in uris:
+                            try:
+                                manager.DeleteCookies(name, uri)
+                                result["calls"] += 1
+                            except Exception:
+                                pass
+                except Exception as e:
+                    result["message"] = "UI 线程删除失败 %s: %s" % (type(e).__name__, str(e)[:160])
+            try:
+                form.Invoke(Func[Type](_fallback_on_ui))
+            except Exception as e:
+                result["message"] = "UI 线程调用失败 %s: %s" % (type(e).__name__, str(e)[:160])
+                result["ok"] = False
+        if result["ok"]:
+            result["message"] = "已清除"
+        return {"ok": result["ok"], "names": names, "calls": result["calls"],
+                "matched": result["matched"], "hosts": len(hosts),
+                "message": result["message"]}
+    except Exception as e:
+        return {"ok": False, "message": "%s: %s" % (type(e).__name__, str(e)[:120])}
+
+
+def site_probe(js: str = "") -> dict:
+    """读取当前内嵌官方页的 URL、Cookie 名和可选页面登录标记。
+
+    只用于同步平台登录状态；页面未打开时返回 ok=False，避免把“窗口没加载好”
+    当成“已经退出登录”。Cookie 值不返回，只返回名称。
+    """
+    win = _SITE_WV
+    if win is None or not _SITE_OPEN:
+        return {"ok": False, "message": "官方页面未打开"}
+    try:
+        url = win.get_current_url() or ""
+        cookies = win.get_cookies() or []
+        names = []
+        for c in cookies:
+            try:
+                for cname, _morsel in c.items():
+                    if cname and cname not in names:
+                        names.append(cname)
+            except Exception:
+                pass
+        marker = None
+        ready = ""
+        try:
+            ready = str(win.evaluate_js("document.readyState") or "")
+        except Exception:
+            ready = ""
+        if js:
+            try:
+                marker = bool(win.evaluate_js(js))
+            except Exception:
+                marker = None
+        return {"ok": True, "site": _SITE_KEY, "url": url, "ready_state": ready,
+                "cookie_names": names, "logged_marker": marker}
+    except Exception as e:
+        return {"ok": False, "message": "%s: %s" % (type(e).__name__, str(e)[:120])}
+
+
 def hide_site_panel() -> dict:
     """关闭官方页面并销毁内嵌 WebView，释放浏览器进程与内存；下次打开再按需创建。"""
     global _SITE_OPEN, _SITE_FULL, _SITE_LAST_GEOM, _SITE_WV, _SITE_KEY

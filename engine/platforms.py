@@ -24,8 +24,26 @@ PLATFORMS = {
         "login_url": "https://passport.weibo.com/sso/signin?entry=miniblog&source=miniblog",
         "logout_url": "https://passport.weibo.com/sso/signout",
         "auth_cookies": ("SUB", "SUBP"),
-        "hosts": ("weibo.com", "weibo.cn"),
+        "hosts": ("weibo.com", "weibo.cn", "sina.com.cn", "login.sina.com.cn"),
         "selectors": ["#pl_feedlist_index", ".card-wrap", ".Feed_wrap", "article", "main"],
+        # 微博未登录也会下发匿名 SUB/SUBP，不能只看 Cookie 名；用登录页/登录按钮判断
+        "logged_js": r"""
+(function(){
+  function vis(e){if(!e) return false;var r=e.getBoundingClientRect(),c=getComputedStyle(e);return !!(r.width&&r.height)&&c.display!=='none'&&c.visibility!=='hidden'}
+  var u=location.href;
+  if(/newlogin|passport\.weibo\.com\/sso\/signin|login\.php|signin\.php/i.test(u)) return false;
+  var texts=['登录/注册','登录微博','立即登录'];
+  var nodes=document.querySelectorAll('a,button,div');
+  for(var i=0;i<nodes.length;i++){
+    var t=(nodes[i].innerText||'').replace(/\s+/g,'').trim();
+    if(texts.indexOf(t)>=0 && vis(nodes[i])) return false;
+  }
+  var av=document.querySelector('.gn_avatar,.Avator,.avatar,[class*="avatar"]');
+  if(av && vis(av)) return true;
+  var name=document.querySelector('.gn_name');
+  return !!(name && vis(name));
+})()
+""",
         "login_hint": "登录完成后关闭本窗口即可保存登录状态",
         "logout_hint": "退出微博账号后关闭本窗口",
     },
@@ -722,6 +740,35 @@ def status(data_dir: str, cfg=None) -> dict:
     }
 
 
+def sync_live_state(data_dir: str, platform: str, cookie_names, logged=None) -> dict:
+    """把内嵌官方页的实时 Cookie 状态同步到本机平台状态。
+
+    multisite 的官方页由另一个 WebView2 窗口承载，不走 login/logout 窗口的
+    Cookie 轮询，所以用户在官方页里退出后，设置页此前会继续显示旧状态。
+    只同步 Cookie 名称，不接触 Cookie 值；logged=None 时按平台 auth_cookies 判断。
+    """
+    platform = str(platform or "").strip().lower()
+    if platform not in PLATFORMS:
+        return {"ok": False, "platform": platform, "message": "未知平台"}
+    names = []
+    for name in cookie_names or []:
+        try:
+            n = str(name or "")
+        except Exception:
+            continue
+        if n and n not in names:
+            names.append(n)
+    if logged is None:
+        auth = set(PLATFORMS[platform].get("auth_cookies") or ())
+        logged = bool(auth.intersection(names))
+    with _LOCK:
+        before = bool(((_load(data_dir).get("platforms") or {}).get(platform, {}) or {}).get("logged_in"))
+    _set_state(data_dir, platform, bool(logged), names, "site")
+    return {"ok": True, "platform": platform, "logged_in": bool(logged),
+            "changed": before != bool(logged), "cookie_names": names[:80]}
+
+
+
 def _cookie_names(cookies) -> list:
     names = []
     for c in cookies or []:
@@ -782,15 +829,17 @@ def _poll(platform: str, data_dir: str, window, mode: str) -> None:
     """轮询登录窗口 Cookie；登录成功或退出成功时更新本机状态。"""
     try:
         while True:
+            # 先读一次 Cookie，再判断窗口是否已关闭：用户可能在退出页清完 Cookie
+            # 后立刻关窗，不能因为先看到 closed 就漏掉最后一次状态同步。
+            try:
+                logged, was = _apply_cookies(data_dir, platform, window, mode)
+            except Exception:
+                break
             try:
                 if window.events.closed.is_set():
                     break
             except Exception:
                 pass
-            try:
-                logged, was = _apply_cookies(data_dir, platform, window, mode)
-            except Exception:
-                break
             if logged and mode == "login":
                 try:
                     window.set_title("已检测到%s登录 · 关闭窗口即可" % PLATFORMS[platform]["name"])
@@ -868,6 +917,36 @@ def start_logout(data_dir: str, platform: str) -> dict:
     except Exception as e:
         _LAST_ERROR = "%s: %s" % (type(e).__name__, str(e)[:120])
         return {"ok": False, "message": "打开退出窗口失败：%s" % _LAST_ERROR}
+
+
+def logout_local(data_dir: str, platform: str) -> dict:
+    """直接退出本机平台：清掉该平台域名下的 Cookie，关闭登录窗，状态写回未登录。
+
+    不依赖平台官方退出页，避免官方页需要二次确认、或只关窗但 Cookie 未清导致
+    “退出没有用”。只清平台自己的域名，不影响其它平台；微博等未登录也会下发
+    匿名 Cookie 的平台靠 logged_js 判断真实登录态。
+    """
+    if platform not in PLATFORMS:
+        return {"ok": False, "message": "未知平台"}
+    conf = PLATFORMS[platform]
+    try:
+        from launcher import clear_platform_cookies
+        cleared = clear_platform_cookies(platform)
+    except Exception as e:
+        cleared = {"ok": False, "message": "%s: %s" % (type(e).__name__, str(e)[:120])}
+    if not cleared.get("ok"):
+        # 内置窗口不可用时保留官方退出页兜底
+        r = start_logout(data_dir, platform)
+        r["clear_error"] = cleared.get("message") or "Cookie 清除失败"
+        return r
+    try:
+        cancel_login(data_dir, platform)
+    except Exception:
+        pass
+    _set_state(data_dir, platform, False, [], "logout")
+    return {"ok": True, "active": False,
+            "message": "已退出%s，本机登录 Cookie 已清除" % conf["name"],
+            "clear": cleared}
 
 
 def _set_job(platform: str, state: str, message: str, kind: str = "", qr: str = "") -> None:

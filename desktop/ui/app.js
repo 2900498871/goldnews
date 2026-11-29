@@ -60,7 +60,7 @@
   };
   var PLAT_META = [
     { key: 'weibo', name: '微博', short: '微', color: '#E6162D' },
-    { key: 'baidu', name: '百度', short: '百', color: '#2932E1' },
+    { key: 'baidu', name: '百度（贴吧）', short: '百', color: '#2932E1', site: 'tieba' },
     { key: 'douyin', name: '抖音', short: '抖', color: '#161823' },
     { key: 'bilibili', name: 'B站', short: 'B', color: '#FB7299' },
     { key: 'zhihu', name: '知乎', short: '知', color: '#1772F6' },
@@ -74,6 +74,14 @@
   function platformMeta(key) {
     return PLAT_META.filter(function (x) { return x.key === key; })[0] || { key: key, name: key, short: key.slice(0, 1), color: '#2456C4' };
   }
+  function platformSiteKey(key) {
+    var m = platformMeta(key);
+    return m.site || m.key;
+  }
+  function platformLoginKey(siteKey) {
+    var m = PLAT_META.filter(function (x) { return platformSiteKey(x.key) === siteKey; })[0];
+    return m ? m.key : siteKey;
+  }
   function platformState(p) {
     if (!p) return '未登录';
     if (p.job && p.job.state === 'running') return p.job.message || '正在登录…';
@@ -84,38 +92,52 @@
     if (p.job && p.job.state === 'fail' && p.job.message) return p.job.message;
     return '未登录';
   }
+  function platformEnabled(key) {
+    var siteKey = platformSiteKey(key);
+    var site = ((MS && MS.sites) || []).filter(function (x) { return x.key === siteKey; })[0];
+    if (site) return !!site.enabled;
+    var p = ((PLAT && PLAT.platforms) || []).filter(function (x) { return x.key === key; })[0] || {};
+    return p.enabled !== false;
+  }
+  function platformEnableCount() {
+    return PLAT_META.filter(function (m) { return platformEnabled(m.key); }).length;
+  }
   function platformRowsHtml() {
     if (!PLAT) return '<div class="empty">正在读取登录状态…</div>';
     if (PLAT.supported === false) {
       return '<div class="empty">当前版本无法创建内置登录窗口' +
         (PLAT.error ? '：' + esc(PLAT.error) : '，请确认 WebView2 运行库已安装') + '</div>';
     }
-    var shown = 0;
-    var html = PLAT_META.map(function (m) {
-      var p = (PLAT.platforms || []).filter(function (x) { return x.key === m.key; })[0] || {};
-      if (p.enabled === false) return '';
-      shown++;
+    var enabledCount = platformEnableCount();
+    if ($('platformEnabledCount')) $('platformEnabledCount').textContent = '已启用 ' + enabledCount + ' / ' + PLAT_META.length;
+    return PLAT_META.map(function (m) {
+      var p = ((PLAT.platforms || []).filter(function (x) { return x.key === m.key; })[0]) || {};
+      var enabled = platformEnabled(m.key);
       var active = !!p.active, logged = !!p.logged_in;
-      var jobRunning = !!(p.job && p.job.state === 'running');
       var jobPending = !!(p.job && (p.job.state === 'running' || p.job.state === 'need_code' || p.job.state === 'qr'));
       var jobFailed = !!(p.job && p.job.state === 'fail' && p.job.message);
       var loginTxt = jobPending ? '登录中…' : (active ? (p.mode === 'logout' ? '退出中…' : '请完成登录') : '登录');
-      var loginBtn = '<button class="btn sm pri" onclick="openPlatformLogin(\'' + m.key + '\')"' +
-        (active || jobPending || PLAT.supported === false ? ' disabled' : '') + '>' + loginTxt + '</button>';
+      var loginBtn = enabled
+        ? '<button class="btn sm pri" onclick="openPlatformLogin(\'' + m.key + '\')"' +
+          (active || jobPending || PLAT.supported === false ? ' disabled' : '') + '>' + loginTxt + '</button>'
+        : '';
       var outBtn = logged || (active && p.mode === 'logout')
         ? '<button class="btn sm" onclick="platformLogout(\'' + m.key + '\')"' +
           (active && p.mode === 'logout' ? ' disabled' : '') + '>退出账号</button>' : '';
       var clearBtn = logged
         ? '<button class="btn sm" onclick="platformClear(\'' + m.key + '\')">清除记录</button>' : '';
-      return '<div class="prow"><div><div class="pname">' + esc(m.name) + '</div>' +
-        '<div class="pstate ' + (logged ? 'on' : 'off') + '">' +
-        (logged ? '<b>已登录</b>' : '<b>未登录</b>') +
-        (active || jobPending || jobFailed ? ' · ' + esc(platformState(p)) : (p.last_login ? ' · 上次 ' + esc(fmtBj(p.last_login)) : '')) +
-        '</div></div><div class="pact">' + loginBtn + outBtn + clearBtn + '</div></div>';
+      var state = enabled
+        ? ((logged ? '<b>已登录</b>' : '<b>未登录</b>') +
+          (active || jobPending || jobFailed ? ' · ' + esc(platformState(p)) : (p.last_login ? ' · 上次 ' + esc(fmtBj(p.last_login)) : '')))
+        : ('<b>已关闭</b>' + (logged ? ' · 账号仍保持登录' : '') + ' · 多平台卡片和登录入口已隐藏');
+      return '<div class="prow' + (enabled ? '' : ' pl-off') + '"><div><div class="pname">' + esc(m.name) + '</div>' +
+        '<div class="pstate ' + (enabled && logged ? 'on' : 'off') + '">' + state + '</div></div>' +
+        '<div class="pact">' + loginBtn + outBtn + clearBtn +
+        '<button class="sw' + (enabled ? ' on' : '') + '" title="' + (enabled ? '关闭平台入口' : '启用平台入口') + '" ' +
+        'data-plat-sw="' + esc(platformSiteKey(m.key)) + '" onclick="togglePlatformEnabled(\'' + platformSiteKey(m.key) + '\',this)"><i></i></button></div></div>';
     }).join('');
-    if (!shown) return '<div class="empty">所有平台登录入口已关闭。可在上方「多平台中心 · 平台启用」中重新打开。</div>';
-    return html;
   }
+
   function loadPlatforms(silent) {
     if (!PLAT && !silent && $('platformList')) {
       $('platformList').innerHTML = '<div class="empty">正在读取登录状态…</div>';
@@ -143,12 +165,12 @@
   }
   function platformLogout(key) {
     var name = (PLAT_META.filter(function (x) { return x.key === key; })[0] || {}).name || key;
-    if (!confirm('将打开' + name + '退出页面；确认退出后本机会清除该平台登录状态。继续？')) return;
+    if (!confirm('将清除本机保存的' + name + '登录 Cookie 并退出；只影响本机，不会修改平台账号。继续？')) return;
     api('/api/platforms/logout', 'POST', { platform: key }).then(function (r) {
       var d = (r && r.data) || {};
-      toast(d.message || (ok(r) ? '已打开退出窗口' : '打开退出窗口失败'));
-      loadPlatforms(true); startPlatformPoll();
-    }).catch(function () { toast('打开退出窗口失败'); });
+      toast(d.message || (ok(r) ? '已退出账号' : '退出账号失败'));
+      loadPlatforms(true); loadMultiSite(true); startPlatformPoll();
+    }).catch(function () { toast('退出账号失败'); });
   }
   function platformClear(key) {
     if (!confirm('只清除本机登录记录，不会修改平台账号。继续？')) return;
@@ -223,7 +245,7 @@
   function openPlatformLogin(key) {
     var cur = ((PLAT && PLAT.platforms) || []).filter(function (x) { return x.key === key; })[0] || {};
     if (cur.enabled === false) {
-      toast(platformMeta(key).name + '已在设置中关闭，请先在「多平台中心 · 平台启用」中打开');
+      toast(platformMeta(key).name + '已在设置中关闭，请先在「平台登录」中打开');
       return;
     }
     var m = platformMeta(key);
@@ -556,43 +578,19 @@
     return toggleMultiSiteFull();
   }
   function loadMultiSite(silent) {
-    if (!MS && !silent && $('msEnableGrid')) {
-      $('msEnableGrid').innerHTML = '<div class="empty">正在读取平台启用状态…</div>';
-    }
     return api('/api/multisite/sites').then(function (r) {
       if (!ok(r)) {
-        if ($('msEnableGrid')) $('msEnableGrid').innerHTML = '<div class="empty">' + esc((r.data || {}).message || '读取平台启用状态失败') + '</div>';
         return;
       }
       MS = r.data || {};
-      renderMsEnable();
       applyMsVisibility();
+      if ($('platformList')) $('platformList').innerHTML = platformRowsHtml();
     }).catch(function () {
-      if ($('msEnableGrid')) $('msEnableGrid').innerHTML = '<div class="empty">读取平台启用状态失败</div>';
     });
-  }
-  function msEnabledCount() {
-    return ((MS && MS.sites) || []).filter(function (s) { return s.enabled; }).length;
   }
   function msSiteEnabled(key) {
     var s = ((MS && MS.sites) || []).filter(function (x) { return x.key === key; })[0];
     return !s || !!s.enabled;
-  }
-  function renderMsEnable() {
-    var sites = (MS && MS.sites) || [];
-    var count = msEnabledCount();
-    if ($('msEnableCount')) $('msEnableCount').textContent = '已启用 ' + count + ' / ' + sites.length;
-    if ($('msEnableGrid')) {
-      $('msEnableGrid').innerHTML = sites.length ? sites.map(function (s) {
-        return '<div class="prow ms-enable-row' + (s.enabled ? '' : ' off') + '" data-ms-enable="' + esc(s.key) + '">' +
-          '<div class="ms-enable-badge" style="background:' + esc(s.color || '#2456C4') + '">' + esc(s.short || s.name.slice(0, 1)) + '</div>' +
-          '<div class="ms-enable-meta"><div class="pname">' + esc(s.name) + '</div>' +
-          '<div class="pstate">' + (s.enabled ? '已启用' : '已关闭') +
-          (s.login_name && s.login_name !== s.name ? ' · 登录行：' + esc(s.login_name) : '') + '</div></div>' +
-          '<div class="pact"><button class="sw' + (s.enabled ? ' on' : '') + '" data-ms-sw="' + esc(s.key) + '" ' +
-          'onclick="toggleMsEnable(\'' + s.key + '\', this)"><i></i></button></div></div>';
-      }).join('') : '<div class="empty">暂无可配置平台</div>';
-    }
   }
   function applyMsVisibility() {
     var sites = (MS && MS.sites) || [];
@@ -609,13 +607,14 @@
     if ($('msSub')) {
       $('msSub').textContent = enabled.length
         ? enabled.map(function (s) { return s.name; }).join(' / ') + ' · 官方页面嵌入程序内容区'
-        : '所有平台已关闭 · 可在设置中逐平台重新启用';
+        : '所有平台已关闭 · 可在「设置 → 平台登录」重新启用';
     }
     if ($('msEnabledTag')) $('msEnabledTag').textContent = '已启用 ' + enabled.length + ' / ' + sites.length;
   }
   function toggleMsEnable(key, btn) {
     if (!btn || btn.disabled) return;
-    var site = ((MS && MS.sites) || []).filter(function (x) { return x.key === key; })[0] || platformMeta(key);
+    var site = ((MS && MS.sites) || []).filter(function (x) { return x.key === key; })[0] ||
+      MS_META[key] || platformMeta(key);
     var next = !btn.classList.contains('on');
     btn.disabled = true;
     api('/api/multisite/enabled', 'POST', { site: key, enabled: next }).then(function (r) {
@@ -630,7 +629,8 @@
       if (!d.enabled && MS_SITE === key) {
         MS_SITE = ''; MS_FULL = false; setMsPanelOpen(false);
       }
-      if (!d.enabled && PLAT_CUR === key && $('platModal') && $('platModal').className.indexOf('show') >= 0) {
+      var loginKey = platformLoginKey(key);
+      if (!d.enabled && PLAT_CUR === loginKey && $('platModal') && $('platModal').className.indexOf('show') >= 0) {
         closePlatformLogin();
       }
       loadMultiSite(true).then(function () { loadPlatforms(true); });
@@ -639,14 +639,25 @@
       btn.disabled = false;
     });
   }
+  function togglePlatformEnabled(siteKey, btn) {
+    return toggleMsEnable(siteKey, btn);
+  }
   window.loadMultiSite = loadMultiSite;
   window.toggleMsEnable = toggleMsEnable;
+  window.togglePlatformEnabled = togglePlatformEnabled;
 
   function openMultiSite(key) {
     var meta = MS_META[key];
     if (!meta || MS_BUSY) return;
     if (!msSiteEnabled(key)) {
       toast(meta.name + '已在设置中关闭，请先启用');
+      return;
+    }
+    var loginP = ((PLAT && PLAT.platforms) || []).filter(function (x) {
+      return x.key === platformLoginKey(key);
+    })[0];
+    if (loginP && loginP.active && loginP.mode === 'logout') {
+      toast(meta.name + '正在退出账号，请等待退出窗口完成后再打开');
       return;
     }
     MS_BUSY = true; msBusy(key, true);
@@ -726,7 +737,7 @@
     }
     window.scrollTo(0, 0);
     if (page === 'cockpit') loadCockpit(false);
-    if (page === 'multisite') loadMultiSite(true);
+    if (page === 'multisite') { loadMultiSite(true); loadPlatforms(true); }
     if (page === 'settings') { loadConfig(); loadMultiSite(); loadPlatforms(); startPlatformPoll(); startSyncPoll(); }
     else { stopPlatformPoll(); stopSyncPoll(); }
     if (page === 'tasks') loadScheduler();

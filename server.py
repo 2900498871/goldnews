@@ -49,6 +49,44 @@ from engine.scheduler import Scheduler  # noqa: E402
 from engine.util import DISCLAIMER, get_logger, iso_bj  # noqa: E402
 
 
+def _sync_site_platform_state(inst, site: str) -> dict:
+    """把当前内嵌官方页的 Cookie 状态同步到平台登录状态。
+
+    设置页平台登录和 multisite 官方页是两个 WebView2 窗口；官方页里的退出
+    不会经过平台登录窗口的轮询，所以关闭/切走官方页前补一次同步。
+    """
+    site = str(site or "").strip().lower()
+    if not site:
+        return {"ok": False, "message": "缺少平台参数"}
+    try:
+        from launcher import site_probe
+        from engine.multisite import login_key
+        from engine.platforms import PLATFORMS, platform_for_url, sync_live_state
+        login = login_key(site)
+        if not login:
+            return {"ok": False, "message": "未知平台"}
+        # 带页面登录标记读取：小红书等游客态也会下发 session Cookie，
+        # 只按 Cookie 名判断会把游客误判成已登录。
+        js = (PLATFORMS.get(login) or {}).get("logged_js") or ""
+        probe = site_probe(js)
+        if not probe.get("ok") or probe.get("site") != site:
+            return {"ok": False, "message": "官方页面未打开或平台不匹配"}
+        url = str(probe.get("url") or "")
+        if not url.startswith(("http://", "https://")):
+            return {"ok": False, "message": "官方页面尚未加载"}
+        if str(probe.get("ready_state") or "").lower() == "loading":
+            return {"ok": False, "message": "官方页面仍在加载"}
+        if platform_for_url(url) != login:
+            return {"ok": False, "message": "官方页面域名与平台不匹配"}
+        if js and probe.get("logged_marker") is None:
+            return {"ok": False, "message": "页面登录标记读取失败"}
+        logged = probe.get("logged_marker") if js else None
+        return sync_live_state(inst.data_dir, login, probe.get("cookie_names") or [],
+                               logged=logged)
+    except Exception as e:
+        return {"ok": False, "message": "%s: %s" % (type(e).__name__, str(e)[:120])}
+
+
 def _api_token(data_dir: str, enabled: bool) -> str:
     """非回环绑定才启用 API 令牌；令牌落盘但不进日志。"""
     if not enabled:
@@ -353,9 +391,10 @@ def make_handler(inst: Instance):
                                             "discovered": inst.sync.public_status().get("discovered", [])})
                     return _json(self, {"ok": False, "message": "未知同步操作"}, 404)
                 if p.startswith("/api/platforms/"):
-                    from engine.platforms import (start_logout, clear_local, start_password_login,
-                                                  start_sms_login, submit_login_code,
-                                                  start_qr_login, start_login, cancel_login)
+                    from engine.platforms import (logout_local, clear_local,
+                                                  start_password_login, start_sms_login,
+                                                  submit_login_code, start_qr_login,
+                                                  start_login, cancel_login)
                     platform = str(body.get("platform") or "").strip()
                     if not platform:
                         return _json(self, {"ok": False, "message": "缺少平台参数"}, 400)
@@ -383,7 +422,16 @@ def make_handler(inst: Instance):
                     elif p == "/api/platforms/cancel":
                         r = cancel_login(inst.data_dir, platform)
                     elif p == "/api/platforms/logout":
-                        r = start_logout(inst.data_dir, platform)
+                        r = logout_local(inst.data_dir, platform)
+                        if r.get("ok") and not r.get("active"):
+                            try:
+                                from launcher import site_current_key, hide_site_panel
+                                from engine.multisite import login_key
+                                cur = site_current_key()
+                                if cur and login_key(cur) == platform:
+                                    r["closed_open_site"] = bool(hide_site_panel().get("ok"))
+                            except Exception:
+                                pass
                     elif p == "/api/platforms/clear":
                         r = clear_local(inst.data_dir, platform)
                     else:
@@ -407,6 +455,7 @@ def make_handler(inst: Instance):
                         try:
                             from launcher import site_current_key, hide_site_panel
                             if site_current_key() == site:
+                                _sync_site_platform_state(inst, site)
                                 closed = bool(hide_site_panel().get("ok"))
                         except Exception:
                             closed = False
@@ -415,12 +464,20 @@ def make_handler(inst: Instance):
                     return _json(self, r)
                 if p == "/api/multisite/show":
                     from engine.multisite import show as multisite_show
+                    from launcher import site_current_key
                     site = str(body.get("site") or "").strip().lower()
                     if not site:
                         return _json(self, {"ok": False, "message": "缺少平台参数"}, 400)
+                    current = site_current_key()
+                    if current and current != site:
+                        _sync_site_platform_state(inst, current)
                     return _json(self, multisite_show(inst.cfg.get(), site))
                 if p == "/api/multisite/hide":
                     from engine.multisite import hide as multisite_hide
+                    from launcher import site_current_key
+                    current = site_current_key()
+                    if current:
+                        _sync_site_platform_state(inst, current)
                     return _json(self, multisite_hide())
                 if p == "/api/multisite/fullscreen":
                     from engine.multisite import fullscreen as multisite_fullscreen
