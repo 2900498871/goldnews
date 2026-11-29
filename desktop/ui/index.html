@@ -6,6 +6,26 @@
 <title>日常小助手</title>
 <link rel="stylesheet" href="/ui/style.css?v=20261128cockpit10">
 <link rel="stylesheet" href="/ui/tools.css?v=20261129tools2">
+<link rel="stylesheet" href="/ui/theme.css?v=20261129theme4">
+<script>
+(function () {
+  var THEMES = ['light','dark','warm','system','ds-day','ds-night'];
+  try {
+    var t = localStorage.getItem('gd.ui.theme.v1') || 'light';
+    if (THEMES.indexOf(t) < 0) t = 'light';
+    document.documentElement.setAttribute('data-theme', t);
+    var wall = localStorage.getItem('gd.ui.wall.v1') || '';
+    if (wall) {
+      document.documentElement.setAttribute('data-wall', 'on');
+      document.documentElement.style.setProperty('--wall-image', 'url("' + wall + '")');
+    }
+    var dim = parseInt(localStorage.getItem('gd.ui.wallDim.v1'), 10);
+    if (!isNaN(dim)) document.documentElement.style.setProperty('--wall-veil-alpha', (0.10 + (Math.max(0, Math.min(100, dim)) / 100) * 0.82).toFixed(2));
+  } catch (e) {
+    document.documentElement.setAttribute('data-theme', 'light');
+  }
+})();
+</script>
 </head>
 <body class="kind-desktop">
 <div class="app">
@@ -470,6 +490,26 @@
           <div class="row"><div><div class="t">密钥安全存储</div><div class="d" id="setSecBackend">—</div></div><div class="r"><span class="tag down">仅本端</span></div></div>
         </div>
 
+        <div class="card mt" id="appearanceCard">
+          <div class="ch"><h3>外观</h3><span class="sub">页面风格 · 只改本程序配色，不改第三方内嵌网页</span>
+            <span class="tag blue" id="apCurrent">当前：标准浅色</span></div>
+          <div class="ap-grid" id="apGrid"></div>
+          <div class="ap-wall">
+            <div class="ap-wall-thumb" id="apWallThumb">未设置壁纸</div>
+            <div class="ap-wall-main">
+              <div class="t">自定义壁纸</div>
+              <div class="d" id="apWallState">选择一张本地图片铺满整个程序背景；只存本机，不上传。</div>
+              <div class="ap-wall-btns">
+                <input type="file" id="apWallFile" accept="image/png,image/jpeg,image/webp,image/gif" onchange="AppTheme.pickWall(this)">
+                <button class="btn sm" onclick="AppTheme.openWallPicker()">选择图片</button>
+                <button class="btn sm" onclick="AppTheme.clearWall()">清除壁纸</button>
+                <div class="ap-dim"><span>遮罩</span><input type="range" id="apWallDim" min="0" max="100" step="5" value="60" oninput="AppTheme.setWallDim(this.value)"><b id="apWallDimVal">60%</b></div>
+              </div>
+            </div>
+          </div>
+          <div class="ap-note">主题立即生效并自动保存；DeepSeek 娘壁纸为原创插画。联网工具、多平台中心和平台登录页是第三方网页，只会改变外围外壳，不会强行改网页配色。</div>
+        </div>
+
         <div class="card mt"><div class="ch"><h3>开机自启动</h3><span class="sub" id="asState">—</span></div>
           <div class="row"><div><div class="t">登录 Windows 后自动启动本程序</div><div class="d" id="asPath">—</div></div>
             <div class="r"><button class="sw" id="f_autostart" onclick="toggleAutostart(this)"><i></i></button></div></div>
@@ -858,6 +898,7 @@
 <script>window.__GD_TOKEN__ = "__GD_TOKEN__";</script>
 <script src="/ui/app.js?v=20261128cockpit5"></script>
 <script src="/ui/tools.js?v=20261129tools2"></script>
+<script src="/ui/theme.js?v=20261129theme1"></script>
 </body>
 </html>
 
